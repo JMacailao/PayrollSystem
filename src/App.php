@@ -9,6 +9,7 @@ use Payroll\Controller\AllowanceController;
 use Payroll\Controller\EmployeeController;
 use Payroll\Controller\HolidayController;
 use Payroll\Controller\LoanController;
+use Payroll\Controller\RatesController;
 use Payroll\Db\Database;
 use Payroll\Http\Csrf;
 use Payroll\Http\NativeSession;
@@ -20,6 +21,7 @@ use Payroll\Repo\AllowanceRepo;
 use Payroll\Repo\EmployeeRepo;
 use Payroll\Repo\HolidayRepo;
 use Payroll\Repo\LoanRepo;
+use Payroll\Repo\SettingsRepo;
 
 final class App
 {
@@ -134,5 +136,10 @@ final class App
         $r->post('/holidays/{id}/delete', [$hol, 'delete']);
         $loan = new LoanController(new LoanRepo($this->pdo), new EmployeeRepo($this->pdo), $emp);
         $r->post('/employees/{id}/loans', [$loan, 'store']);
+
+        // --- Rates ---
+        $rates = new RatesController(new SettingsRepo($this->pdo), fn (): int => (int) $this->auth->user()['id']);
+        $r->get('/rates', [$rates, 'edit']);
+        $r->post('/rates', [$rates, 'update']);
     }
 }
