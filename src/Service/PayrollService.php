@@ -103,6 +103,8 @@ final class PayrollService
     public function finalizePeriod(int $periodId, int $userId): void
     {
         $this->transaction(function () use ($periodId, $userId): void {
+            // Claim first: a second, concurrent finalize fails here before any loan write.
+            $this->periods->claimForFinalize($periodId);
             $results = $this->recomputeAll($periodId);
 
             $negative = [];

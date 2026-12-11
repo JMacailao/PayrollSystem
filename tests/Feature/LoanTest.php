@@ -118,4 +118,52 @@ final class LoanTest extends AppTestCase
         $this->assertTrue(BigDecimal::of((string) $row['balance'])->isZero());
         $this->assertNotNull($row['closed_at']);
     }
+
+    public function test_reduce_balance_rejects_negative_amount(): void
+    {
+        $this->login();
+        $emp = $this->makeEmployee();
+        $repo = new LoanRepo($this->pdo);
+        $id = $repo->create($this->loan(['employee_id' => $emp, 'principal' => '700', 'amortization_per_cutoff' => '700']));
+        try {
+            $repo->reduceBalance($id, BigDecimal::of('-1'));
+            $this->fail('negative amount accepted');
+        } catch (\InvalidArgumentException) {
+        }
+        $this->assertTrue(BigDecimal::of((string) $repo->find($id)['balance'])->isEqualTo('700'));
+    }
+
+    public function test_reduce_balance_is_a_single_atomic_update(): void
+    {
+        $this->login();
+        $emp = $this->makeEmployee();
+        $repo = new LoanRepo($this->pdo);
+        $id = $repo->create($this->loan(['employee_id' => $emp, 'principal' => '1000', 'amortization_per_cutoff' => '300']));
+        // Another writer lowers the balance after this repo instance was created; a
+        // read-then-write would not be detectable here, so check the SQL is relative.
+        $this->pdo->exec("UPDATE loans SET balance = 500 WHERE id = $id");
+        $repo->reduceBalance($id, BigDecimal::of('300'));
+        $this->assertTrue(BigDecimal::of((string) $repo->find($id)['balance'])->isEqualTo('200'));
+
+        // Repeated small cents never leave a floating-point residue that keeps the loan open.
+        $id2 = $repo->create($this->loan(['employee_id' => $emp, 'principal' => '1.10', 'amortization_per_cutoff' => '0.10']));
+        $repo->reduceBalance($id2, BigDecimal::of('0.10'));
+        $repo->reduceBalance($id2, BigDecimal::of('1.00'));
+        $row = $repo->find($id2);
+        $this->assertTrue(BigDecimal::of((string) $row['balance'])->isZero());
+        $this->assertNotNull($row['closed_at']);
+    }
+
+    public function test_reduce_balance_does_not_read_before_writing(): void
+    {
+        $this->login();
+        $emp = $this->makeEmployee();
+        $repo = new LoanRepo($this->pdo);
+        $id = $repo->create($this->loan(['employee_id' => $emp, 'principal' => '700', 'amortization_per_cutoff' => '700']));
+        $src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Repo/LoanRepo.php');
+        preg_match('/function reduceBalance.*?\n    }\n/s', $src, $m);
+        $this->assertStringNotContainsString('$this->find(', $m[0] ?? '', 'reduceBalance must be one UPDATE, not read-then-write');
+        $repo->reduceBalance($id, BigDecimal::of('700'));
+        $this->assertNotNull($repo->find($id)['closed_at']);
+    }
 }

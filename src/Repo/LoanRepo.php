@@ -5,6 +5,7 @@ namespace Payroll\Repo;
 
 use Brick\Math\BigDecimal;
 use DateTimeImmutable;
+use InvalidArgumentException;
 use PDO;
 use Payroll\Calc\Money;
 
@@ -59,19 +60,23 @@ final class LoanRepo
         return $s->fetchAll();
     }
 
+    /**
+     * Deducts $amount in one atomic UPDATE (no read-then-write), flooring at 0 and
+     * closing the loan when it reaches 0. closed_at is assigned first so it sees
+     * the old balance on MySQL (left-to-right SET) as well as SQLite.
+     *
+     * @throws InvalidArgumentException negative amount
+     */
     public function reduceBalance(int $loanId, BigDecimal $amount): void
     {
-        $loan = $this->find($loanId);
-        if ($loan === null) {
-            return;
+        if ($amount->isNegative()) {
+            throw new InvalidArgumentException('Loan deduction must not be negative');
         }
-        $new = BigDecimal::of((string) $loan['balance'])->minus($amount);
-        if ($new->isNegative()) {
-            $new = BigDecimal::zero();
-        }
-        $new = Money::round($new);
-        $closedAt = $new->isZero() ? date('Y-m-d H:i:s') : null;
-        $this->pdo->prepare('UPDATE loans SET balance = ?, closed_at = ? WHERE id = ?')
-            ->execute([(string) $new, $closedAt, $loanId]);
+        $a = (string) Money::round($amount);
+        $this->pdo->prepare('UPDATE loans SET
+                closed_at = CASE WHEN ROUND(balance - ?, 2) <= 0 THEN COALESCE(closed_at, ?) ELSE closed_at END,
+                balance = CASE WHEN ROUND(balance - ?, 2) <= 0 THEN 0 ELSE ROUND(balance - ?, 2) END
+            WHERE id = ?')
+            ->execute([$a, date('Y-m-d H:i:s'), $a, $a, $loanId]);
     }
 }

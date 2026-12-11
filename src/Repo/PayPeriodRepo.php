@@ -10,6 +10,8 @@ final class PayPeriodRepo
 {
     public const DRAFT = 'draft';
     public const FINALIZED = 'finalized';
+    /** Transient status held only inside the finalize transaction (never committed). */
+    public const FINALIZING = 'finalizing';
 
     public function __construct(private readonly PDO $pdo)
     {
@@ -70,13 +72,35 @@ final class PayPeriodRepo
         $this->pdo->prepare('DELETE FROM pay_periods WHERE id = ?')->execute([$id]);
     }
 
-    /** The only status transition: draft → finalized, freezing the pay date. */
+    /**
+     * Claims a draft period for finalizing (draft → finalizing) with one conditional
+     * UPDATE, taking the row lock. A concurrent second finalize blocks here and then
+     * matches no row, so it fails before writing anything.
+     *
+     * @throws PeriodLocked the period is not (or no longer) draft
+     */
+    public function claimForFinalize(int $id): void
+    {
+        $s = $this->pdo->prepare('UPDATE pay_periods SET status = ? WHERE id = ? AND status = ?');
+        $s->execute([self::FINALIZING, $id, self::DRAFT]);
+        if ($s->rowCount() !== 1) {
+            throw PeriodLocked::period($id);
+        }
+    }
+
+    /**
+     * The only way to lock a period: draft/finalizing → finalized, freezing the pay date.
+     *
+     * @throws PeriodLocked the period was already finalized (no row matched)
+     */
     public function markFinalized(int $id, int $userId, string $payDate): void
     {
-        $this->assertDraft($id);
-        $this->pdo->prepare('UPDATE pay_periods SET status = ?, pay_date = ?, finalized_at = ?, finalized_by = ?
-            WHERE id = ? AND status = ?')
-            ->execute([self::FINALIZED, $payDate, date('Y-m-d H:i:s'), $userId, $id, self::DRAFT]);
+        $s = $this->pdo->prepare('UPDATE pay_periods SET status = ?, pay_date = ?, finalized_at = ?, finalized_by = ?
+            WHERE id = ? AND status IN (?, ?)');
+        $s->execute([self::FINALIZED, $payDate, date('Y-m-d H:i:s'), $userId, $id, self::DRAFT, self::FINALIZING]);
+        if ($s->rowCount() !== 1) {
+            throw PeriodLocked::period($id);
+        }
     }
 
     /** @throws PeriodLocked */

@@ -302,4 +302,43 @@ final class PayrollServiceTest extends AppTestCase
         $this->assertSame('1000.00', (string) $r->allowancesExempt);
         $this->assertSame('500.00', (string) $r->allowancesTaxable);
     }
+
+    public function test_concurrent_finalize_cannot_double_reduce_loans(): void
+    {
+        $emp = $this->employee();
+        $loan = $this->loan($emp, '5000', '1000');
+        $id = $this->svc->createPeriod(new DateTimeImmutable('2026-12-01'));
+
+        // Another request has already claimed (or finished) finalizing this period.
+        foreach (['finalizing', 'finalized'] as $status) {
+            $this->pdo->prepare('UPDATE pay_periods SET status = ? WHERE id = ?')->execute([$status, $id]);
+            try {
+                $this->svc->finalizePeriod($id, $this->userId);
+                $this->fail("second finalize proceeded while status = $status");
+            } catch (PeriodLocked) {
+            }
+            $this->assertSame($status, $this->periods->find($id)['status']);
+            $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM loan_deductions')->fetchColumn());
+            $this->assertTrue(BigDecimal::of((string) (new LoanRepo($this->pdo))->find($loan)['balance'])->isEqualTo('5000'));
+        }
+    }
+
+    public function test_claim_and_mark_finalized_are_conditional_updates(): void
+    {
+        $this->employee();
+        $id = $this->svc->createPeriod(new DateTimeImmutable('2026-12-01'));
+        // Status flipped by another connection after any earlier SELECT: only the UPDATE's row count can tell.
+        $this->pdo->prepare('UPDATE pay_periods SET status = ? WHERE id = ?')->execute(['finalized', $id]);
+        foreach ([
+            fn () => $this->periods->claimForFinalize($id),
+            fn () => $this->periods->markFinalized($id, $this->userId, '2026-12-15'),
+        ] as $i => $call) {
+            try {
+                $call();
+                $this->fail("call #$i did not throw");
+            } catch (PeriodLocked) {
+            }
+        }
+        $this->assertNull($this->periods->find($id)['finalized_at']);
+    }
 }
