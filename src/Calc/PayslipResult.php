@@ -9,7 +9,7 @@ final readonly class PayslipResult
 {
     private const MONEY = [
         'basicPay', 'absenceDeduction', 'lateDeduction', 'premiumsTotal', 'allowancesExempt',
-        'allowancesTaxable', 'leaveExempt', 'leaveTaxable', 'otherTaxableEarnings', 'grossTaxable',
+        'allowancesTaxable', 'leaveExempt', 'leaveTaxable', 'otherTaxableEarnings', 'thirteenthTaxableExcess', 'grossTaxable',
         'nonTaxable', 'sssEe', 'philhealthEe', 'pagibigEe', 'sssEr', 'sssEc', 'philhealthEr',
         'pagibigEr', 'taxableIncome', 'withholdingTax', 'loansTotal', 'otherDeductions', 'netPay',
     ];
@@ -29,6 +29,8 @@ final readonly class PayslipResult
         public BigDecimal $leaveExempt,
         public BigDecimal $leaveTaxable,
         public BigDecimal $otherTaxableEarnings,
+        /** Taxable non-cash income: included in taxableIncome, excluded from grossTaxable and netPay. */
+        public BigDecimal $thirteenthTaxableExcess,
         public BigDecimal $grossTaxable,
         public BigDecimal $nonTaxable,
         public BigDecimal $sssEe,
@@ -68,7 +70,8 @@ final readonly class PayslipResult
     {
         $args = [];
         foreach (self::MONEY as $f) {
-            $args[$f] = BigDecimal::of($a[$f]);
+            // Snapshots stored before the 13th-month excess field existed read it as zero.
+            $args[$f] = BigDecimal::of($f === 'thirteenthTaxableExcess' ? ($a[$f] ?? '0.00') : $a[$f]);
         }
         $args['premiumLines'] = array_map(static fn ($v) => BigDecimal::of($v), $a['premiumLines'] ?? []);
         $args['allowanceLines'] = array_map(static fn (array $l): array => [

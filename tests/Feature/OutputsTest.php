@@ -168,13 +168,14 @@ final class OutputsTest extends AppTestCase
         $lines = explode("\r\n", rtrim($r->body, "\r\n"));
         $this->assertSame('employee_no,name,basic,absence,late,premiums,allowances_taxable,leave_taxable,other_earnings,'
             . 'gross_taxable,non_taxable,sss_ee,philhealth_ee,pagibig_ee,tax,loans,other_deductions,net,sss_er,sss_ec,'
-            . 'philhealth_er,pagibig_er', $lines[0]);
+            . 'philhealth_er,pagibig_er,thirteenth_taxable_excess', $lines[0]);
         $this->assertCount(3, $lines); // header, one employee, TOTAL
         $row = str_getcsv($lines[1], ',', '"', '');
         $this->assertSame('E-001', $row[0]);
         $this->assertSame('Cruz, Ana', $row[1]);
         $this->assertSame('13271.30', $row[17]);
-        $this->assertCount(22, $row);
+        $this->assertCount(23, $row);
+        $this->assertSame('0.00', $row[22]);
         $total = str_getcsv($lines[2], ',', '"', '');
         $this->assertSame('TOTAL', $total[0]);
         $this->assertSame('', $total[1]);

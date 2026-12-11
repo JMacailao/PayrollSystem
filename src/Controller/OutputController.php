@@ -24,6 +24,8 @@ final class OutputController
         'sss_ee' => 'sssEe', 'philhealth_ee' => 'philhealthEe', 'pagibig_ee' => 'pagibigEe',
         'tax' => 'withholdingTax', 'loans' => 'loansTotal', 'other_deductions' => 'otherDeductions', 'net' => 'netPay',
         'sss_er' => 'sssEr', 'sss_ec' => 'sssEc', 'philhealth_er' => 'philhealthEr', 'pagibig_er' => 'pagibigEr',
+        // Taxable only (already paid on the 13th-month slip): not part of gross or net.
+        'thirteenth_taxable_excess' => 'thirteenthTaxableExcess',
     ];
 
     private PayPeriodRepo $periods;

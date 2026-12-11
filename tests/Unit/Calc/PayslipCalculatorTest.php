@@ -105,6 +105,28 @@ final class PayslipCalculatorTest extends TestCase
         $this->assertSame('2758.62', (string) $r->leaveTaxable);
     }
 
+    public function testThirteenthTaxableExcessIsTaxedButNeverPaid(): void
+    {
+        $base = $this->run30k([], 2);
+        $r = $this->run30k(['thirteenthTaxableExcess' => '30000'], 2);
+        $this->assertSame('30000.00', (string) $r->thirteenthTaxableExcess);
+        $this->assertSame('0.00', (string) $base->thirteenthTaxableExcess);
+        $this->assertSame((string) $base->grossTaxable, (string) $r->grossTaxable);
+        $this->assertSame((string) $base->otherTaxableEarnings, (string) $r->otherTaxableEarnings);
+        $this->assertSame((string) $base->taxableIncome->plus('30000'), (string) $r->taxableIncome);
+        $this->assertTrue($r->withholdingTax->isGreaterThan($base->withholdingTax));
+        $extraTax = $r->withholdingTax->minus($base->withholdingTax);
+        $this->assertSame((string) $base->netPay->minus($extraTax), (string) $r->netPay);
+        $this->assertSame('30000.00', $r->toArray()['thirteenthTaxableExcess']);
+        $this->assertSame('30000.00', (string) PayslipResult::fromArray($r->toArray())->thirteenthTaxableExcess);
+        // Snapshots stored before this field existed read as zero.
+        $old = $base->toArray();
+        unset($old['thirteenthTaxableExcess']);
+        $this->assertSame('0.00', (string) PayslipResult::fromArray($old)->thirteenthTaxableExcess);
+        $this->expectException(InvalidArgumentException::class);
+        $this->run30k(['thirteenthTaxableExcess' => '-1'], 2);
+    }
+
     public function testRoundTrip(): void
     {
         $r = $this->run30k([

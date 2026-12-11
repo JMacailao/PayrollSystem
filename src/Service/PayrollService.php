@@ -40,13 +40,13 @@ final class PayrollService
     private SettingsRepo $settings;
     private ThirteenthRepo $thirteenth;
     /** @var (callable(int,int):?string)|null */
-    private $extraTaxableFor;
+    private $thirteenthExcessFor;
 
     /**
-     * @param (callable(int $periodId, int $employeeId): ?string)|null $extraTaxableFor
-     *        extra taxable earnings added to an entry (the 13th-month taxable excess hook)
+     * @param (callable(int $periodId, int $employeeId): ?string)|null $thirteenthExcessFor
+     *        the 13th-month taxable excess for an entry: taxed in that cutoff, never paid again
      */
-    public function __construct(private readonly PDO $pdo, ?callable $extraTaxableFor = null)
+    public function __construct(private readonly PDO $pdo, ?callable $thirteenthExcessFor = null)
     {
         $this->periods = new PayPeriodRepo($pdo);
         $this->entries = new PayrollEntryRepo($pdo);
@@ -56,12 +56,13 @@ final class PayrollService
         $this->holidays = new HolidayRepo($pdo);
         $this->settings = new SettingsRepo($pdo);
         $this->thirteenth = new ThirteenthRepo($pdo);
-        $this->extraTaxableFor = $extraTaxableFor;
+        $this->thirteenthExcessFor = $thirteenthExcessFor;
     }
 
     /**
      * The production service: a FINALIZED 13th-month run's taxable excess is added to
-     * the December 16–31 entry's other taxable earnings.
+     * the December 16–31 entry's taxable income for withholding only (it was already paid
+     * on the 13th-month slip, so it is not part of gross or net pay).
      */
     public static function withThirteenthMonth(PDO $pdo): self
     {
@@ -338,11 +339,11 @@ final class PayrollService
             }
         }
 
-        $otherTaxable = BigDecimal::of((string) $entry['other_taxable_earnings']);
-        if ($this->extraTaxableFor !== null) {
-            $extra = ($this->extraTaxableFor)($periodId, $employeeId);
+        $thirteenthExcess = '0';
+        if ($this->thirteenthExcessFor !== null) {
+            $extra = ($this->thirteenthExcessFor)($periodId, $employeeId);
             if ($extra !== null && $extra !== '') {
-                $otherTaxable = $otherTaxable->plus(BigDecimal::of($extra));
+                $thirteenthExcess = $extra;
             }
         }
 
@@ -360,8 +361,9 @@ final class PayrollService
             leaveDays: (string) $entry['leave_days'],
             leaveDaysAlreadyThisYear: $this->entries->finalizedLeaveDays($employeeId, (int) $start->format('Y'), $entryId),
             loans: $loans,
-            otherTaxableEarnings: (string) $otherTaxable,
+            otherTaxableEarnings: (string) $entry['other_taxable_earnings'],
             otherDeductions: (string) $entry['other_deductions'],
+            thirteenthTaxableExcess: $thirteenthExcess,
         ));
 
         $loanInfo = [];

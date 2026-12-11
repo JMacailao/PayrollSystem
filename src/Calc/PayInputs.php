@@ -28,6 +28,8 @@ final readonly class PayInputs
         public array $loans = [],
         public string $otherTaxableEarnings = '0',
         public string $otherDeductions = '0',
+        /** 13th-month pay over the tax-free cap, already paid on the 13th-month slip: taxable only, never paid again. */
+        public string $thirteenthTaxableExcess = '0',
     ) {
         $this->daysAbsent = Money::of($daysAbsent);
     }

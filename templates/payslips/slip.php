@@ -53,6 +53,9 @@ $nz = static fn (BigDecimal $v): bool => !$v->isZero();
 <?php endif; ?>
 <tr class="total"><td>Gross taxable</td><td class="amt"><?= e(peso($r->grossTaxable)) ?></td></tr>
 <tr><td>Non-taxable</td><td class="amt"><?= e(peso($r->nonTaxable)) ?></td></tr>
+<?php if ($nz($r->thirteenthTaxableExcess)): ?>
+<tr><td>13th-month pay over tax-free cap (already paid) – taxable only <span class="note">(not added to net pay)</span></td><td class="amt"><?= e(peso($r->thirteenthTaxableExcess)) ?></td></tr>
+<?php endif; ?>
 </table>
 <div class="net"><span>NET PAY</span><span><?= e(peso($r->netPay)) ?></span></div>
 <div class="sign">Received by</div>

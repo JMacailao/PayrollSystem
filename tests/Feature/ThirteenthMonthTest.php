@@ -181,7 +181,7 @@ final class ThirteenthMonthTest extends AppTestCase
         $eid = $this->entryId($dec16, $rich);
 
         // Draft run: nothing extra yet, and the Dec 16 cutoff cannot be finalized.
-        $this->assertSame('0.00', (string) $this->svc->computeEntry($eid)->otherTaxableEarnings);
+        $this->assertSame('0.00', (string) $this->svc->computeEntry($eid)->thirteenthTaxableExcess);
         try {
             $this->svc->finalizePeriod($dec16, $this->userId);
             $this->fail('Dec 16 finalized while the 13th-month run is draft');
@@ -190,16 +190,51 @@ final class ThirteenthMonthTest extends AppTestCase
         $this->assertSame('draft', (new PayPeriodRepo($this->pdo))->find($dec16)['status']);
 
         $this->svc->finalizeThirteenthRun($runId, $this->userId);
-        $this->assertSame('30000.00', (string) $this->svc->computeEntry($eid)->otherTaxableEarnings);
-        $this->assertSame('0.00', (string) $this->svc->computeEntry($this->entryId($dec16, $other))->otherTaxableEarnings);
+        $this->assertSame('30000.00', (string) $this->svc->computeEntry($eid)->thirteenthTaxableExcess);
+        $this->assertSame('0.00', (string) $this->svc->computeEntry($eid)->otherTaxableEarnings);
+        $this->assertSame('0.00', (string) $this->svc->computeEntry($this->entryId($dec16, $other))->thirteenthTaxableExcess);
 
         // Not added to other cutoffs.
         $nov = $this->period('2026-11-16');
-        $this->assertSame('0.00', (string) $this->svc->computeEntry($this->entryId($nov, $rich))->otherTaxableEarnings);
+        $this->assertSame('0.00', (string) $this->svc->computeEntry($this->entryId($nov, $rich))->thirteenthTaxableExcess);
 
         $this->svc->finalizePeriod($dec16, $this->userId);
         $snap = json_decode((string) $this->entries->find($eid)['result'], true);
-        $this->assertSame('30000.00', $snap['payslip']['otherTaxableEarnings']);
+        $this->assertSame('30000.00', $snap['payslip']['thirteenthTaxableExcess']);
+        $this->assertSame('0.00', $snap['payslip']['otherTaxableEarnings']);
+    }
+
+    public function test_dec_16_excess_is_taxed_but_not_paid_again(): void
+    {
+        $this->login();
+        $rich = $this->employee('E-001', 'Santos', '120000');
+        $this->period('2026-01-01');
+        $runId = $this->svc->createThirteenthRun(2026);
+        $dec16 = $this->period('2026-12-16');
+        $eid = $this->entryId($dec16, $rich);
+
+        $without = $this->svc->computeEntry($eid); // run still draft: no excess
+        $this->svc->finalizeThirteenthRun($runId, $this->userId);
+        $with = $this->svc->computeEntry($eid);
+
+        $this->assertSame('30000.00', (string) $with->thirteenthTaxableExcess);
+        $this->assertSame((string) $without->grossTaxable, (string) $with->grossTaxable);
+        $this->assertSame((string) $without->taxableIncome->plus('30000'), (string) $with->taxableIncome);
+        $extraTax = $with->withholdingTax->minus($without->withholdingTax);
+        $this->assertTrue($extraTax->isPositive());
+        $this->assertSame((string) $without->netPay->minus($extraTax), (string) $with->netPay);
+
+        $html = $this->get("/payslips/$eid")->body;
+        $this->assertStringContainsString('13th-month pay over tax-free cap (already paid) – taxable only', $html);
+        $this->assertStringContainsString('30,000.00', $html);
+        $this->assertStringNotContainsString('Other earnings', $html);
+
+        $csv = $this->get("/payroll/$dec16/register.csv")->body;
+        $lines = array_map(static fn (string $l): array => str_getcsv($l, ',', '"', ''), preg_split('/\r\n/', trim($csv)));
+        $this->assertSame('thirteenth_taxable_excess', end($lines[0]));
+        $this->assertSame('30000.00', end($lines[1]));
+        $this->assertSame('TOTAL', $lines[2][0]);
+        $this->assertSame('30000.00', end($lines[2]));
     }
 
     public function test_finalized_run_is_read_only(): void
@@ -360,6 +395,6 @@ final class ThirteenthMonthTest extends AppTestCase
         $dec16 = $this->period('2026-12-16');
         $this->assertSame(302, $this->post("/payroll/$dec16/compute")->status);
         $snap = json_decode((string) $this->entries->find($this->entryId($dec16, $rich))['result'], true);
-        $this->assertSame('30000.00', $snap['payslip']['otherTaxableEarnings']);
+        $this->assertSame('30000.00', $snap['payslip']['thirteenthTaxableExcess']);
     }
 }

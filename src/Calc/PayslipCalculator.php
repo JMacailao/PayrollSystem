@@ -23,7 +23,8 @@ final class PayslipCalculator
         }
         if ($in->daysAbsent->isNegative() || $in->minutesLate < 0
             || Money::of($in->otherTaxableEarnings)->isNegative()
-            || Money::of($in->otherDeductions)->isNegative()) {
+            || Money::of($in->otherDeductions)->isNegative()
+            || Money::of($in->thirteenthTaxableExcess)->isNegative()) {
             throw new InvalidArgumentException('Absence, lateness, other earnings and deductions must not be negative');
         }
 
@@ -80,6 +81,7 @@ final class PayslipCalculator
 
         $other = Money::round($in->otherTaxableEarnings);
         $otherDed = Money::round($in->otherDeductions);
+        $thirteenthExcess = Money::round($in->thirteenthTaxableExcess);
 
         $gross = $basic->plus($premiums)->plus($alTaxable)->plus($leave['taxable'])->plus($other)
             ->minus($absence)->minus($late);
@@ -93,7 +95,8 @@ final class PayslipCalculator
         $phEe = $share($ph->employee);
         $piEe = $share($pi->employee);
 
-        $taxable = $gross->minus($sssEe)->minus($phEe)->minus($piEe);
+        // The 13th-month excess was paid on the 13th-month slip: it is taxed here, not paid again.
+        $taxable = $gross->minus($sssEe)->minus($phEe)->minus($piEe)->plus($thirteenthExcess);
         if ($taxable->isNegative()) {
             $taxable = $zero;
         }
@@ -120,6 +123,7 @@ final class PayslipCalculator
             leaveExempt: $leave['exempt'],
             leaveTaxable: $leave['taxable'],
             otherTaxableEarnings: $other,
+            thirteenthTaxableExcess: $thirteenthExcess,
             grossTaxable: $gross,
             nonTaxable: $nonTaxable,
             sssEe: $sssEe,

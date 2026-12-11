@@ -297,7 +297,8 @@ final class PayrollServiceTest extends AppTestCase
         $this->entries->update($entry, ['other_taxable_earnings' => '100']);
         $r = $svc->computeEntry($entry);
 
-        $this->assertSame('30100.00', (string) $r->otherTaxableEarnings);
+        $this->assertSame('100.00', (string) $r->otherTaxableEarnings);
+        $this->assertSame('30000.00', (string) $r->thirteenthTaxableExcess);
         $this->assertSame(['Rice subsidy'], array_keys($r->allowanceLines));
         $this->assertSame('1000.00', (string) $r->allowancesExempt);
         $this->assertSame('500.00', (string) $r->allowancesTaxable);
