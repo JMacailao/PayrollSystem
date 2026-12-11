@@ -7,6 +7,8 @@ use PDO;
 use Payroll\Auth\Auth;
 use Payroll\Controller\AllowanceController;
 use Payroll\Controller\EmployeeController;
+use Payroll\Controller\HolidayController;
+use Payroll\Controller\LoanController;
 use Payroll\Db\Database;
 use Payroll\Http\Csrf;
 use Payroll\Http\NativeSession;
@@ -16,6 +18,8 @@ use Payroll\Http\Router;
 use Payroll\Http\Session;
 use Payroll\Repo\AllowanceRepo;
 use Payroll\Repo\EmployeeRepo;
+use Payroll\Repo\HolidayRepo;
+use Payroll\Repo\LoanRepo;
 
 final class App
 {
@@ -107,7 +111,7 @@ final class App
         $r->get('/', fn () => Response::html(View::render('home', ['title' => 'Home'])));
 
         // --- Employees & allowances ---
-        $emp = new EmployeeController(new EmployeeRepo($this->pdo), new AllowanceRepo($this->pdo));
+        $emp = new EmployeeController(new EmployeeRepo($this->pdo), new AllowanceRepo($this->pdo), new LoanRepo($this->pdo));
         $r->get('/employees', [$emp, 'index']);
         $r->get('/employees/new', [$emp, 'create']);
         $r->post('/employees/new', [$emp, 'store']);
@@ -122,5 +126,13 @@ final class App
         $r->post('/allowance-types/new', [$alw, 'store']);
         $r->get('/allowance-types/{id}/edit', [$alw, 'edit']);
         $r->post('/allowance-types/{id}/edit', [$alw, 'update']);
+
+        // --- Holidays & loans ---
+        $hol = new HolidayController(new HolidayRepo($this->pdo));
+        $r->get('/holidays', [$hol, 'index']);
+        $r->post('/holidays', [$hol, 'store']);
+        $r->post('/holidays/{id}/delete', [$hol, 'delete']);
+        $loan = new LoanController(new LoanRepo($this->pdo), new EmployeeRepo($this->pdo), $emp);
+        $r->post('/employees/{id}/loans', [$loan, 'store']);
     }
 }

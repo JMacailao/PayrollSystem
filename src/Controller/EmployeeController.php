@@ -9,11 +9,12 @@ use Payroll\Http\Request;
 use Payroll\Http\Response;
 use Payroll\Repo\AllowanceRepo;
 use Payroll\Repo\EmployeeRepo;
+use Payroll\Repo\LoanRepo;
 use Payroll\View;
 
 final class EmployeeController
 {
-    public function __construct(private readonly EmployeeRepo $employees, private readonly AllowanceRepo $allowances)
+    public function __construct(private readonly EmployeeRepo $employees, private readonly AllowanceRepo $allowances, private readonly LoanRepo $loans)
     {
     }
 
@@ -46,7 +47,7 @@ final class EmployeeController
     {
         $emp = $this->employees->find((int) $p['id']);
 
-        return $emp === null ? $this->notFound() : $this->showPage($emp, [], [], 200);
+        return $emp === null ? $this->notFound() : $this->showPage($emp, [], 200);
     }
 
     public function edit(Request $req, array $p): Response
@@ -87,7 +88,7 @@ final class EmployeeController
             $errors[] = 'Amount must be zero or more.';
         }
         if ($errors) {
-            return $this->showPage($emp, [], $errors, 422, $req->body);
+            return $this->showPage($emp, $errors, 422, $req->body);
         }
         $this->allowances->attach((int) $emp['id'], $typeId, (string) Money::round($amount));
 
@@ -105,7 +106,7 @@ final class EmployeeController
         return Response::redirect('/employees/' . $row['employee_id']);
     }
 
-    private function showPage(array $emp, array $x, array $allowErrors, int $status, array $old = []): Response
+    public function showPage(array $emp, array $allowErrors, int $status, array $old = [], array $loanErrors = [], array $loanOld = []): Response
     {
         return Response::html(View::render('employees/show', [
             'title' => $emp['last_name'] . ', ' . $emp['first_name'],
@@ -114,6 +115,10 @@ final class EmployeeController
             'types' => $this->allowances->types(),
             'errors' => $allowErrors,
             'old' => $old,
+            'loans' => $this->loans->forEmployee((int) $emp['id']),
+            'loanKinds' => LoanRepo::KINDS,
+            'loanErrors' => $loanErrors,
+            'loanOld' => $loanOld,
         ]), $status);
     }
 

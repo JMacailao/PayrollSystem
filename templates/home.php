@@ -5,4 +5,5 @@
 <ul>
 <li><a href="/employees">Employees</a></li>
 <li><a href="/allowance-types">Allowance types</a></li>
+<li><a href="/holidays">Holidays</a></li>
 </ul>

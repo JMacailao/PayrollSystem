@@ -1,4 +1,4 @@
-<?php declare(strict_types=1); /** @var array $emp */ /** @var array $attached */ /** @var array $types */ /** @var array $errors */ /** @var array $old */ ?>
+<?php declare(strict_types=1); /** @var array $emp */ /** @var array $attached */ /** @var array $types */ /** @var array $errors */ /** @var array $old */ /** @var array $loans */ /** @var array $loanKinds */ /** @var array $loanErrors */ /** @var array $loanOld */ ?>
 <h1><?= e($emp['last_name'] . ', ' . $emp['first_name']) ?></h1>
 <p><a href="/employees/<?= e((string) $emp['id']) ?>/edit">Edit</a> | <a href="/employees">Back to employees</a></p>
 <dl>
@@ -48,4 +48,37 @@
 </select></label>
 <label>Amount per cutoff <input name="amount_per_cutoff" inputmode="decimal" value="<?= e((string) ($old['amount_per_cutoff'] ?? '')) ?>" required></label>
 <button type="submit">Add</button>
+</form>
+
+<h2>Loans</h2>
+<?php foreach ($loanErrors as $err): ?><p class="error"><?= e($err) ?></p><?php endforeach; ?>
+<table>
+<thead><tr><th>Kind</th><th>Principal</th><th>Amortization per cutoff</th><th>Start date</th><th>Balance</th><th>Status</th></tr></thead>
+<tbody>
+<?php foreach ($loans as $l): ?>
+<tr>
+<td><?= e((string) ($loanKinds[$l['kind']] ?? $l['kind'])) ?></td>
+<td><?= e(peso((string) $l['principal'])) ?></td>
+<td><?= e(peso((string) $l['amortization_per_cutoff'])) ?></td>
+<td><?= e((string) $l['start_date']) ?></td>
+<td><?= e(peso((string) $l['balance'])) ?></td>
+<td><?= $l['closed_at'] === null ? 'Open' : 'Closed' ?></td>
+</tr>
+<?php endforeach; ?>
+</tbody>
+</table>
+
+<h3>Add loan</h3>
+<form method="post" action="/employees/<?= e((string) $emp['id']) ?>/loans">
+<?= csrf_field() ?>
+<label>Kind
+<select name="kind">
+<?php foreach ($loanKinds as $k => $label): ?>
+<option value="<?= e((string) $k) ?>"<?= (string) ($loanOld['kind'] ?? '') === (string) $k ? ' selected' : '' ?>><?= e((string) $label) ?></option>
+<?php endforeach; ?>
+</select></label>
+<label>Principal <input name="principal" inputmode="decimal" value="<?= e((string) ($loanOld['principal'] ?? '')) ?>" required></label>
+<label>Amortization per cutoff <input name="amortization_per_cutoff" inputmode="decimal" value="<?= e((string) ($loanOld['amortization_per_cutoff'] ?? '')) ?>" required></label>
+<label>Start date <input type="date" name="start_date" value="<?= e((string) ($loanOld['start_date'] ?? '')) ?>" required></label>
+<button type="submit">Add loan</button>
 </form>
