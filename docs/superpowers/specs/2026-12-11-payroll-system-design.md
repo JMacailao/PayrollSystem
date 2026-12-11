@@ -30,12 +30,14 @@ locks the result, and prints payslips and a payroll register.
 - Compute every line, show employee and employer contribution shares.
 - Finalize a period → read-only. Refuse to finalize while any net pay < 0.
 - Printable payslip per employee; payroll register as CSV.
+- 13th-month pay (PD 851) for every rank-and-file employee who worked at least
+  one month in the year, released on or before December 24.
 - Staff-only access (Django login). **[assumed]**
 
 ## Non-goals (v1)
 
 Employee self-service, shift scheduling/rostering, biometric import, doctors'
-professional fees (handled outside payroll), 13th-month pay, BIR 2316 /
+professional fees (handled outside payroll), BIR 2316 /
 alphalist, bank payment files, leave balances, multi-branch.
 
 ## Anti-goals
@@ -53,20 +55,31 @@ All employees are monthly-rated. **[assumed]**
   default 261 **[assumed]**; hospitals sometimes use 313 or 365).
   Hourly = daily / 8.
 - Absence deduction = daily × days absent. Late deduction = hourly / 60 × minutes.
-- Premium hours: pay = hourly × factor × hours. Factors are the **additional**
-  pay on top of the monthly salary (261 factor already pays regular holidays
-  and special days, but not rest days): **[assumed — confirm with accountant]**
+- **Premium pay (DOLE holiday/rest-day/OT/ND rules).** Staff enter hours per
+  day type, split into four kinds: regular hours (first 8 h), overtime hours,
+  night-differential hours (10 pm–6 am within the first 8 h), and
+  night-differential overtime hours.
 
-  | Premium type | Factor |
-  |---|---|
-  | `REGULAR_OT` overtime on a regular day | 1.25 |
-  | `REST_DAY` work on rest day (first 8 h) | 1.30 |
-  | `REST_DAY_OT` | 1.69 |
-  | `SPECIAL_DAY` work on special non-working day (first 8 h) | 0.30 |
-  | `SPECIAL_DAY_OT` | 1.69 |
-  | `REGULAR_HOLIDAY` work on regular holiday (first 8 h) | 1.00 |
-  | `REGULAR_HOLIDAY_OT` | 2.60 |
-  | `NIGHT_DIFF` hours worked 10 pm–6 am | 0.10 |
+  | Day type | Rate (first 8 h) | OT rate | In monthly pay? (261) |
+  |---|---|---|---|
+  | `ORDINARY` ordinary working day | 100% | 125% | yes |
+  | `REST_DAY` | 130% | 169% | no |
+  | `SPECIAL` special non-working day (the "30%") | 130% | 169% | yes |
+  | `SPECIAL_REST` special day on rest day | 150% | 195% | no |
+  | `REGULAR_HOLIDAY` (the "double pay") | 200% | 260% | yes |
+  | `REGULAR_HOLIDAY_REST` regular holiday on rest day | 260% | 338% | no |
+  | `DOUBLE_HOLIDAY` two regular holidays on one day | 300% | 390% | yes |
+  | `DOUBLE_HOLIDAY_REST` double holiday on rest day | 390% | 507% | no |
+
+  - Regular hours pay = hourly × (rate − 1.00 if the day is already in the
+    monthly pay, else rate) × hours. So ordinary-day hours add nothing; a
+    worked regular holiday adds the extra 100% (double pay); a worked special
+    day adds 30%. With `DAILY_RATE_FACTOR = 365` rest days are also "in monthly
+    pay". **[assumed]**
+  - OT pay = hourly × OT rate × hours.
+  - Night differential = hourly × 10% × that day's rate × ND hours.
+  - Night differential on OT = hourly × 10% × that day's OT rate × hours.
+  - Unworked regular holidays need no entry: the monthly salary already pays them.
 
 - Gross taxable = basic + premiums + other taxable earnings − absence − late.
 - Contributions computed on the **monthly basic salary**; monthly shares are
@@ -94,12 +107,31 @@ All employees are monthly-rated. **[assumed]**
 - Net pay = gross taxable + non-taxable allowances − employee contributions −
   withholding tax − other deductions.
 
+## 13th-month pay
+
+- Amount = total basic salary earned in the calendar year ÷ 12. Basic earned
+  per cutoff = basic pay − absence − late deductions. It excludes OT,
+  premiums, night differential, allowances and other earnings.
+- Released as a separate 13th-month run with its own release date (default the
+  December 15 pay date, moved to Friday if on a weekend; must be ≤ Dec 24).
+  Cutoffs of the year not yet finalized at release are projected at full
+  basic (monthly ÷ 2). **[assumed]**
+- Up to ₱90,000 is tax-exempt. Any excess is added automatically to the
+  December 16–31 cutoff's other taxable earnings, so it is taxed there.
+- No SSS/PhilHealth/Pag-IBIG deductions on 13th-month pay.
+
 ### Worked example (pins tests)
 
 Monthly 30,000, first cutoff, no adjustments → basic 15,000; SSS 750;
 PhilHealth 375; Pag-IBIG 100; taxable 13,775; tax 503.70; **net 13,271.30**.
-Hourly rate 172.4137931…: 8 h `NIGHT_DIFF` = 137.93; 2 h `REGULAR_OT` = 431.03;
-8 h `REGULAR_HOLIDAY` = 1,379.31; 8 h `REST_DAY` = 1,793.10.
+Hourly rate 172.4137931…, 8 regular hours unless stated: ordinary OT 2 h =
+431.03; rest day = 1,793.10; rest-day OT 2 h = 582.76; special day = 413.79;
+special on rest day = 2,068.97; regular holiday = 1,379.31; regular holiday OT
+2 h = 896.55; regular holiday on rest day = 3,586.21; double holiday =
+2,758.62; double holiday on rest day = 5,379.31; ND on ordinary day 8 h =
+137.93; ND on regular holiday 8 h = 275.86; ND on ordinary OT 2 h = 43.10.
+13th month: 30,000/month, full year, no absences = 30,000.00; with one day
+absent = 29,885.06; 120,000/month → 120,000.00 with 30,000.00 taxable excess.
 
 ## Approaches considered
 

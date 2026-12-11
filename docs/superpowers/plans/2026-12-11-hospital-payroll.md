@@ -107,29 +107,46 @@ def test_negative_taxable_is_zero(): assert withholding_tax_semimonthly(Decimal(
 - [ ] **Step 4:** → PASS
 - [ ] **Step 5:** Commit `feat: BIR semi-monthly withholding tax`
 
-### Task 4: Rates and premium pay
+### Task 4: Rates and premium pay (holiday, rest day, OT, night differential)
 
 **Files:** Create `payroll/calc/rates.py`; Test `tests/calc/test_rates.py`
 
 **Interfaces:**
 - Produces:
-  - `class PremiumType(StrEnum)`: `REGULAR_OT, REST_DAY, REST_DAY_OT, SPECIAL_DAY, SPECIAL_DAY_OT, REGULAR_HOLIDAY, REGULAR_HOLIDAY_OT, NIGHT_DIFF`
-  - `PREMIUM_FACTORS: dict[PremiumType, Decimal]` — values from spec table (1.25, 1.30, 1.69, 0.30, 1.69, 1.00, 2.60, 0.10)
-  - `daily_rate(monthly: Decimal, factor: int) -> Decimal` (unrounded)
-  - `hourly_rate(monthly: Decimal, factor: int) -> Decimal` (unrounded)
-  - `premium_pay(monthly: Decimal, factor: int, kind: PremiumType, hours: Decimal) -> Decimal` (rounded)
+  - `class DayType(StrEnum)`: `ORDINARY, REST_DAY, SPECIAL, SPECIAL_REST, REGULAR_HOLIDAY, REGULAR_HOLIDAY_REST, DOUBLE_HOLIDAY, DOUBLE_HOLIDAY_REST`
+  - `class HourKind(StrEnum)`: `REGULAR, OT, ND, ND_OT`
+  - `DAY_RATES: dict[DayType, tuple[Decimal, Decimal, bool]]` = (rate, ot_rate, rest_day) — values from the spec table; `rest_day` True for the four `*REST*`/`REST_DAY` types.
+  - `ND_RATE = Decimal("0.10")`
+  - `daily_rate(monthly: Decimal, factor: int) -> Decimal`, `hourly_rate(monthly: Decimal, factor: int) -> Decimal` (unrounded)
+  - `premium_pay(monthly: Decimal, factor: int, day: DayType, kind: HourKind, hours: Decimal) -> Decimal` (rounded). "In monthly pay" = `not rest_day or factor == 365`.
 
-- [ ] **Step 1: Failing tests** (monthly 30,000, factor 261)
+- [ ] **Step 1: Failing tests** (monthly 30,000, factor 261; values from spec worked example)
 ```python
-# premium_pay: NIGHT_DIFF 8h -> 137.93; REGULAR_OT 2h -> 431.03;
-#              REGULAR_HOLIDAY 8h -> 1379.31; REST_DAY 8h -> 1793.10
-# to_money(daily_rate(30000, 261)) == 1379.31
-# premium_pay with hours 0 -> 0.00; negative hours -> ValueError
+@pytest.mark.parametrize("day,kind,hours,pay", [
+    ("ORDINARY","REGULAR","8","0.00"),
+    ("ORDINARY","OT","2","431.03"),
+    ("REST_DAY","REGULAR","8","1793.10"),
+    ("REST_DAY","OT","2","582.76"),
+    ("SPECIAL","REGULAR","8","413.79"),
+    ("SPECIAL_REST","REGULAR","8","2068.97"),
+    ("REGULAR_HOLIDAY","REGULAR","8","1379.31"),
+    ("REGULAR_HOLIDAY","OT","2","896.55"),
+    ("REGULAR_HOLIDAY_REST","REGULAR","8","3586.21"),
+    ("DOUBLE_HOLIDAY","REGULAR","8","2758.62"),
+    ("DOUBLE_HOLIDAY_REST","REGULAR","8","5379.31"),
+    ("ORDINARY","ND","8","137.93"),
+    ("REGULAR_HOLIDAY","ND","8","275.86"),
+    ("ORDINARY","ND_OT","2","43.10"),
+])
+def test_premium_pay(day, kind, hours, pay): ...
+def test_factor_365_pays_rest_day_premium_only():  # REST_DAY REGULAR 8h at factor 365 -> hourly*0.30*8
+def test_negative_hours_rejected():  # ValueError
+def test_regular_hours_over_8_per_entry_not_validated_here()  # validation lives in the form (Task 8)
 ```
 - [ ] **Step 2:** → FAIL
-- [ ] **Step 3:** Implement; round only in `premium_pay`.
+- [ ] **Step 3:** Implement per spec "Premium pay"; round only in `premium_pay`.
 - [ ] **Step 4:** → PASS
-- [ ] **Step 5:** Commit `feat: daily/hourly rates and hospital premium pay`
+- [ ] **Step 5:** Commit `feat: holiday, rest-day, OT and night-differential pay`
 
 ### Task 4b: Pay dates
 
@@ -165,8 +182,8 @@ def test_bad_start(): pytest.raises(ValueError, pay_date, date(2026, 12, 5))
 **Interfaces:**
 - Consumes: Tasks 2–4.
 - Produces:
-  - `@dataclass(frozen=True) class PayInputs: monthly_salary: Decimal; cutoff: int; is_minimum_wage_earner: bool = False; days_absent: Decimal = 0; minutes_late: int = 0; hours: Mapping[PremiumType, Decimal] = {}; other_taxable_earnings: Decimal = 0; nontaxable_allowances: Decimal = 0; other_deductions: Decimal = 0; daily_rate_factor: int = 261`
-  - `@dataclass(frozen=True) class PayslipResult:` `basic_pay, premiums: dict[PremiumType, Decimal], premiums_total, absence_deduction, late_deduction, other_taxable_earnings, gross_taxable, nontaxable_allowances, sss_ee, philhealth_ee, pagibig_ee, sss_er, sss_ec, philhealth_er, pagibig_er, taxable_income, withholding_tax, other_deductions, net_pay` (all `Decimal`)
+  - `@dataclass(frozen=True) class PayInputs: monthly_salary: Decimal; cutoff: int; is_minimum_wage_earner: bool = False; days_absent: Decimal = 0; minutes_late: int = 0; hours: Mapping[tuple[DayType, HourKind], Decimal] = {}; other_taxable_earnings: Decimal = 0; nontaxable_allowances: Decimal = 0; other_deductions: Decimal = 0; daily_rate_factor: int = 261`
+  - `@dataclass(frozen=True) class PayslipResult:` `basic_pay, premiums: dict[tuple[DayType, HourKind], Decimal], premiums_total, absence_deduction, late_deduction, other_taxable_earnings, gross_taxable, nontaxable_allowances, sss_ee, philhealth_ee, pagibig_ee, sss_er, sss_ec, philhealth_er, pagibig_er, taxable_income, withholding_tax, other_deductions, net_pay` (all `Decimal`)
   - `compute_payslip(inputs: PayInputs) -> PayslipResult`
 
 - [ ] **Step 1: Failing tests**
@@ -176,7 +193,8 @@ def test_worked_example():
     assert (r.basic_pay, r.sss_ee, r.philhealth_ee, r.pagibig_ee) == (D("15000.00"), D("750.00"), D("375.00"), D("100.00"))
     assert (r.taxable_income, r.withholding_tax, r.net_pay) == (D("13775.00"), D("503.70"), D("13271.30"))
 def test_absence_and_late():  # 1 day absent, 30 min late -> 1379.31 and 86.21
-def test_premiums_sum_into_gross():  # NIGHT_DIFF 8h + REGULAR_OT 2h -> premiums_total 568.96
+def test_premiums_sum_into_gross():  # (ORDINARY,ND) 8h + (ORDINARY,OT) 2h -> premiums_total 568.96
+def test_holiday_double_pay_in_gross():  # (REGULAR_HOLIDAY,REGULAR) 8h -> gross 16379.31
 def test_nontaxable_not_taxed():  # 2000 allowance: net +2000, tax unchanged
 def test_mwe_has_contributions_but_no_tax()
 def test_net_can_be_negative():  # other_deductions 20000 -> net_pay < 0 (not clamped; Task 7 blocks finalize)
@@ -204,10 +222,10 @@ def test_net_can_be_negative():  # other_deductions 20000 -> net_pay < 0 (not cl
 **Files:** Modify `payroll/` into a Django app (`apps.py`, `models.py`, `services.py`, `admin.py`); Test `tests/test_payroll_services.py`
 
 **Interfaces:**
-- Consumes: `Employee`, `compute_payslip`, `PayInputs`, `PremiumType`.
+- Consumes: `Employee`, `compute_payslip`, `PayInputs`, `DayType`, `HourKind`.
 - Produces:
   - `PayPeriod(start: DateField, end: DateField, pay_date: DateField (set by `create_period` via `pay_date()`), status: "draft"|"finalized", finalized_at, finalized_by)`; unique `start`; property `cutoff -> 1 if start.day == 1 else 2`.
-  - `PayrollEntry(period FK, employee FK PROTECT, days_absent, minutes_late, other_taxable_earnings, nontaxable_allowances, other_deductions, hours: JSONField {PremiumType: "str decimal"}, result: JSONField | null, net_pay: DecimalField | null)`; unique (`period`, `employee`).
+  - `PayrollEntry(period FK, employee FK PROTECT, days_absent, minutes_late, other_taxable_earnings, nontaxable_allowances, other_deductions, hours: JSONField {"DAYTYPE:KIND": "str decimal"}, result: JSONField | null, net_pay: DecimalField | null)`; unique (`period`, `employee`).
   - `class PeriodLocked(Exception)`, `class NegativeNetPay(Exception)` (carries employee list).
   - `create_period(start: date) -> PayPeriod` — start must be day 1 or 16; end = 15 or last day of month; adds one entry per **active** employee.
   - `compute_entry(entry) -> PayslipResult` — snapshots `result` (all fields as strings, plus employee name/salary at time of compute) and `net_pay`.
@@ -229,11 +247,31 @@ def test_net_can_be_negative():  # other_deductions 20000 -> net_pay < 0 (not cl
 - Consumes: Task 7 services.
 - Produces URLs: `payroll:periods`, `payroll:period_create`, `payroll:period_detail <pk>`, `payroll:entry_edit <pk>`, `payroll:period_compute <pk>` (POST), `payroll:period_finalize <pk>` (POST).
 
-- [ ] **Step 1: Failing tests:** anonymous → login redirect; create period via POST; entry form saves absences, late minutes and one field per `PremiumType`, then recomputes that entry; period list and detail show the pay date; detail page lists each employee's gross, deductions, net and totals row; finalize POST with a negative entry shows error message with the employee name; entry_edit on finalized period → 403.
+- [ ] **Step 1: Failing tests:** anonymous → login redirect; create period via POST; entry form shows an hours grid (rows = 8 `DayType`, columns = 4 `HourKind`), saves absences, late minutes and the grid, then recomputes that entry; ND hours > regular hours on the same day type → form error; ND_OT hours > OT hours → form error; period list and detail show the pay date; detail page lists each employee's gross, deductions, net and totals row; finalize POST with a negative entry shows error message with the employee name; entry_edit on finalized period → 403.
 - [ ] **Step 2:** → FAIL
-- [ ] **Step 3:** Implement; entry form = ModelForm + 8 `DecimalField(min_value=0)` for hours, stored into `hours` JSON.
+- [ ] **Step 3:** Implement; entry form = ModelForm + 32 `DecimalField(min_value=0, required=False)` named `h_<DAYTYPE>_<KIND>`, stored into `hours` JSON (zeros omitted).
 - [ ] **Step 4:** → PASS
 - [ ] **Step 5:** Commit `feat: payroll screens`
+
+### Task 8b: 13th-month pay
+
+**Files:** Create `payroll/calc/thirteenth.py`, models/services/views in `payroll/` (`ThirteenthMonthRun`, `ThirteenthMonthLine`), template `payroll/templates/payroll/thirteenth.html`; Tests `tests/calc/test_thirteenth.py`, `tests/test_thirteenth_run.py`
+
+**Interfaces:**
+- Consumes: finalized `PayrollEntry.result` (`basic_pay`, `absence_deduction`, `late_deduction`), `pay_date`, `period_share`-style rounding via `to_money`.
+- Produces:
+  - `TAX_EXEMPT_CAP = Decimal("90000")`
+  - `thirteenth_month(basic_earned_total: Decimal) -> tuple[Decimal, Decimal]` → (amount, taxable_excess)
+  - `ThirteenthMonthRun(year unique, release_date, status draft|finalized)`; `ThirteenthMonthLine(run FK, employee FK, basic_earned, projected, amount, taxable_excess)`
+  - `create_thirteenth_run(year: int) -> ThirteenthMonthRun` — release_date = `pay_date(date(year,12,1))`; lines for employees with any entry that year; projects unfinalized cutoffs at monthly/2.
+  - `compute_period` (Task 7) adds the finalized run's `taxable_excess` to the Dec 16 cutoff's other taxable earnings; Dec 16 period cannot finalize before that year's run is finalized if one exists in draft.
+  - URLs `payroll:thirteenth <year>`, `payroll:thirteenth_csv <year>`; printable 13th-month slip.
+
+- [ ] **Step 1: Failing tests:** `thirteenth_month(D("360000"))` → (30000.00, 0.00); `(D("358620.69"))` → (29885.06, 0.00); `(D("1440000"))` → (120000.00, 30000.00); run for a mid-year hire covers only their cutoffs; release_date for 2026 = 2026-12-15 (Tue) and ≤ Dec 24; Dec 16 entry of a 120,000 employee includes 30,000.00 extra taxable; finalized run is read-only (`PeriodLocked`).
+- [ ] **Step 2:** → FAIL
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** → PASS
+- [ ] **Step 5:** Commit `feat: 13th-month pay`
 
 ### Task 9: Payslip print and payroll register
 
@@ -243,7 +281,7 @@ def test_net_can_be_negative():  # other_deductions 20000 -> net_pay < 0 (not cl
 - Consumes: `PayrollEntry.result` snapshot.
 - Produces URLs: `payroll:payslip <entry_pk>`, `payroll:payslips <period_pk>` (all, page-broken), `payroll:register_csv <period_pk>`.
 
-- [ ] **Step 1: Failing tests:** payslip shows hospital name (`settings.COMPANY_NAME`), employee, period, pay date, every non-zero premium line, contributions, tax, net `13,271.30`; register CSV header `employee_no,name,basic,premiums,absence,late,other_earnings,gross_taxable,nontaxable,sss_ee,philhealth_ee,pagibig_ee,tax,other_deductions,net,sss_er,sss_ec,philhealth_er,pagibig_er` and a final `TOTAL` row; payslip for an entry never computed → 404.
+- [ ] **Step 1: Failing tests:** payslip shows hospital name (`settings.COMPANY_NAME`), employee, period, pay date, every non-zero premium line labelled in words (e.g. "Regular holiday – overtime"), contributions, tax, net `13,271.30`; register CSV header `employee_no,name,basic,premiums,absence,late,other_earnings,gross_taxable,nontaxable,sss_ee,philhealth_ee,pagibig_ee,tax,other_deductions,net,sss_er,sss_ec,philhealth_er,pagibig_er` and a final `TOTAL` row; payslip for an entry never computed → 404.
 - [ ] **Step 2:** → FAIL
 - [ ] **Step 3:** Implement from the snapshot only (never recompute for output).
 - [ ] **Step 4:** `pytest` (full suite) → PASS; `python manage.py check` clean
