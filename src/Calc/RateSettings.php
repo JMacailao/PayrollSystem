@@ -115,6 +115,11 @@ final readonly class RateSettings
                 'rate' => self::num(self::need($row, 'rate', "dayRates.$type"), "dayRates.$type.rate"),
                 'otRate' => self::num(self::need($row, 'otRate', "dayRates.$type"), "dayRates.$type.otRate"),
             ];
+            foreach (['rate', 'otRate'] as $k) {
+                if ($dayRates[$type][$k]->isZero()) {
+                    throw new InvalidArgumentException("dayRates.$type.$k must be greater than zero");
+                }
+            }
         }
 
         $brackets = [];
@@ -139,12 +144,24 @@ final readonly class RateSettings
             }
         }
 
+        $sss = self::group($a, 'sss', self::SSS_KEYS);
+        if (!$sss['mscStep']->isPositive()) {
+            throw new InvalidArgumentException('sss.mscStep must be greater than zero');
+        }
+        if ($sss['mscMin']->isGreaterThan($sss['mscMax'])) {
+            throw new InvalidArgumentException('sss.mscMin must not exceed sss.mscMax');
+        }
+        $philhealth = self::group($a, 'philhealth', self::PHILHEALTH_KEYS);
+        if ($philhealth['floor']->isGreaterThan($philhealth['ceiling'])) {
+            throw new InvalidArgumentException('philhealth.floor must not exceed philhealth.ceiling');
+        }
+
         return new self(
             $factor,
             self::num(self::need($a, 'ndRate'), 'ndRate'),
             $dayRates,
-            self::group($a, 'sss', self::SSS_KEYS),
-            self::group($a, 'philhealth', self::PHILHEALTH_KEYS),
+            $sss,
+            $philhealth,
             self::group($a, 'pagibig', self::PAGIBIG_KEYS),
             $brackets,
             self::num(self::need($a, 'leaveExemptDaysPerYear'), 'leaveExemptDaysPerYear'),

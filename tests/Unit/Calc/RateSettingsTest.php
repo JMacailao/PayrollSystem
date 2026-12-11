@@ -111,4 +111,32 @@ final class RateSettingsTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         RateSettings::defaults()->with(['sss.bogus' => '1']);
     }
+
+    /** @return array<string, array{0: array, 1: string}> */
+    public static function invalidProvider(): array
+    {
+        $d = RateSettings::defaults()->toArray();
+        $mk = static function (callable $f) use ($d): array { $a = $d; $f($a); return $a; };
+        return [
+            'factor zero' => [$mk(function (&$a) { $a['dailyRateFactor'] = 0; }), 'dailyRateFactor'],
+            'mscStep zero' => [$mk(function (&$a) { $a['sss']['mscStep'] = '0'; }), 'sss.mscStep'],
+            'msc min > max' => [$mk(function (&$a) { $a['sss']['mscMin'] = '40000'; }), 'sss.mscMin'],
+            'floor > ceiling' => [$mk(function (&$a) { $a['philhealth']['floor'] = '200000'; }), 'philhealth.floor'],
+            'rate zero' => [$mk(function (&$a) { $a['dayRates']['SPECIAL']['rate'] = '0'; }), 'dayRates.SPECIAL.rate'],
+            'otRate zero' => [$mk(function (&$a) { $a['dayRates']['SPECIAL']['otRate'] = '0.00'; }), 'dayRates.SPECIAL.otRate'],
+            'float value' => [$mk(function (&$a) { $a['sss']['eeRate'] = 0.05; }), 'sss.eeRate'],
+            'non-numeric string' => [$mk(function (&$a) { $a['ndRate'] = 'abc'; }), 'ndRate'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalidProvider')]
+    public function testInvalidSettingsNameThePath(array $data, string $path): void
+    {
+        try {
+            RateSettings::fromArray($data);
+            $this->fail('Expected InvalidArgumentException');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString($path, $e->getMessage());
+        }
+    }
 }
