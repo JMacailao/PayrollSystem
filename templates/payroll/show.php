@@ -1,0 +1,37 @@
+<?php declare(strict_types=1); /** @var array $period */ /** @var array $rows */ /** @var array $totals */ /** @var list<string> $errors */
+$draft = $period['status'] === 'draft';
+$cols = ['grossTaxable', 'nonTaxable', 'contributions', 'withholdingTax', 'loansTotal', 'otherDeductions', 'netPay'];
+?>
+<h1>Pay period <?= e((string) $period['start_date']) ?> to <?= e((string) $period['end_date']) ?></h1>
+<p>Status: <?= e(ucfirst((string) $period['status'])) ?> | Pay date: <?= e((string) $period['pay_date']) ?></p>
+<?php foreach ($errors as $err): ?><p class="error"><?= e($err) ?></p><?php endforeach; ?>
+<?php if ($draft): ?>
+<form method="post" action="/payroll/<?= e((string) $period['id']) ?>/compute" style="display:inline">
+<?= csrf_field() ?><button type="submit">Compute all</button>
+</form>
+<form method="post" action="/payroll/<?= e((string) $period['id']) ?>/finalize" style="display:inline">
+<?= csrf_field() ?><button type="submit">Finalize</button>
+</form>
+<?php endif; ?>
+<table>
+<thead><tr><th>Employee</th><th>Gross taxable</th><th>Non-taxable</th><th>Contributions (EE)</th><th>Tax</th><th>Loans</th><th>Other deductions</th><th>Net</th><?php if ($draft): ?><th></th><?php endif; ?></tr></thead>
+<tbody>
+<?php foreach ($rows as $r): ?>
+<tr>
+<td><?= e($r['no']) ?> <?= e($r['name']) ?></td>
+<?php if ($r['cols'] === null): ?>
+<td colspan="7">Not computed</td>
+<?php else: foreach ($cols as $c): ?>
+<td><?= e(peso($r['cols'][$c])) ?></td>
+<?php endforeach; endif; ?>
+<?php if ($draft): ?><td><a href="/payroll/entries/<?= e((string) $r['id']) ?>">Edit</a></td><?php endif; ?>
+</tr>
+<?php endforeach; ?>
+</tbody>
+<tfoot>
+<tr><th>Total</th>
+<?php foreach ($cols as $c): ?><th><?= e(peso($totals[$c])) ?></th><?php endforeach; ?>
+<?php if ($draft): ?><th></th><?php endif; ?></tr>
+</tfoot>
+</table>
+<p><a href="/payroll">Back to pay periods</a></p>

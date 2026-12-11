@@ -9,6 +9,7 @@ use Payroll\Controller\AllowanceController;
 use Payroll\Controller\EmployeeController;
 use Payroll\Controller\HolidayController;
 use Payroll\Controller\LoanController;
+use Payroll\Controller\PayrollController;
 use Payroll\Controller\RatesController;
 use Payroll\Db\Database;
 use Payroll\Http\Csrf;
@@ -141,5 +142,15 @@ final class App
         $rates = new RatesController(new SettingsRepo($this->pdo), fn (): int => (int) $this->auth->user()['id']);
         $r->get('/rates', [$rates, 'edit']);
         $r->post('/rates', [$rates, 'update']);
+
+        // --- Payroll ---
+        $pay = new PayrollController($this->pdo, fn (): int => (int) $this->auth->user()['id']);
+        $r->get('/payroll', [$pay, 'index']);
+        $r->post('/payroll', [$pay, 'create']);
+        $r->get('/payroll/entries/{id}', [$pay, 'entry']);
+        $r->post('/payroll/entries/{id}', [$pay, 'saveEntry']);
+        $r->get('/payroll/{id}', [$pay, 'show']);
+        $r->post('/payroll/{id}/compute', [$pay, 'compute']);
+        $r->post('/payroll/{id}/finalize', [$pay, 'finalize']);
     }
 }

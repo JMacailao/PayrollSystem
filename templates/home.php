@@ -7,4 +7,5 @@
 <li><a href="/allowance-types">Allowance types</a></li>
 <li><a href="/holidays">Holidays</a></li>
 <li><a href="/rates">Rates</a></li>
+<li><a href="/payroll">Payroll</a></li>
 </ul>
