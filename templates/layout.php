@@ -1,4 +1,4 @@
-<?php /** @var string $content */ ?>
+<?php declare(strict_types=1); /** @var string $content */ ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>

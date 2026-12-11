@@ -72,4 +72,22 @@ final class AuthTest extends AppTestCase
         $app2 = $this->newApp(new \Payroll\Http\ArraySession());
         $this->assertSame($this->pdo, $app2->pdo());
     }
+
+    public function test_unhandled_exception_returns_generic_500_without_details(): void
+    {
+        $this->createUser('admin', 'secret123');
+        $this->pdo->exec('DROP TABLE users');
+        $log = tempnam(sys_get_temp_dir(), 'errlog');
+        $old = ini_set('error_log', $log);
+        try {
+            $res = $this->post('/login', ['username' => 'admin', 'password' => 'secret123']);
+        } finally {
+            ini_set('error_log', $old === false ? '' : $old);
+        }
+        $this->assertSame(500, $res->status);
+        $this->assertStringNotContainsString('users', $res->body);
+        $this->assertStringNotContainsString('SQLSTATE', $res->body);
+        $this->assertStringContainsString('SQLSTATE', (string) file_get_contents($log));
+        unlink($log);
+    }
 }

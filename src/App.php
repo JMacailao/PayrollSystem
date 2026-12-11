@@ -44,6 +44,18 @@ final class App
 
     public function handle(Request $request): Response
     {
+        try {
+            return $this->dispatch($request);
+        } catch (\Throwable $t) {
+            error_log(sprintf('Unhandled %s: %s in %s:%d', $t::class, $t->getMessage(), $t->getFile(), $t->getLine()));
+
+            return Response::html('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Error</title></head>'
+                . '<body><h1>Something went wrong</h1><p>The request could not be completed.</p></body></html>', 500);
+        }
+    }
+
+    private function dispatch(Request $request): Response
+    {
         $match = $this->router->match($request);
         if (is_int($match)) {
             return Response::html($match === 405 ? 'Method Not Allowed' : 'Not Found', $match);

@@ -7,6 +7,19 @@ final class View
 {
     private static string $csrfToken = '';
     private static array $shared = [];
+    private static ?string $templateDir = null;
+
+    /** Override the template directory (tests); null restores templates/. */
+    public static function setTemplateDir(?string $dir): void
+    {
+        self::$templateDir = $dir;
+    }
+
+    /** Render a template without the layout. */
+    public static function renderPartial(string $template, array $vars = []): string
+    {
+        return self::include($template, array_merge(self::$shared, $vars));
+    }
 
     public static function configure(string $csrfToken, array $shared): void
     {
@@ -30,7 +43,7 @@ final class View
 
     private static function include(string $template, array $vars): string
     {
-        $file = dirname(__DIR__) . '/templates/' . $template . '.php';
+        $file = (self::$templateDir ?? dirname(__DIR__) . '/templates') . '/' . $template . '.php';
         extract($vars, EXTR_SKIP);
         ob_start();
         try {

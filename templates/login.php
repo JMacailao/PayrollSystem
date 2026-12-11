@@ -1,3 +1,4 @@
+<?php declare(strict_types=1); ?>
 <h1>Log in</h1>
 <?php if (!empty($error)): ?><p class="error"><?= e($error) ?></p><?php endif; ?>
 <form method="post" action="/login">
