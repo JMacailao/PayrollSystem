@@ -14,6 +14,7 @@
 
 - No framework packages (no Laravel, Symfony components, Slim, Twig, Eloquent/Doctrine). Allowed Composer packages: `brick/math`, and dev-only `phpunit/phpunit`.
 - PSR-4: namespace `Payroll\` → `src/`; tests namespace `Payroll\Tests\` → `tests/`. `declare(strict_types=1);` in every PHP file.
+- Currency is the Philippine peso: screens and payslips show amounts as `₱13,271.30` via `peso()`; CSV files use plain numbers (`13271.30`).
 - Money is `Brick\Math\BigDecimal` in PHP and `DECIMAL(12,2)` in the database; never `float`. Round only via `Money::round()` (scale 2, `RoundingMode::HALF_UP`) once per line item.
 - `src/Calc/` must not touch the database, sessions, globals or config; settings and holidays are passed in as arguments. Dates are `DateTimeImmutable`.
 - `config/config.php` returns an array, values from environment with defaults: `db_dsn` (default `sqlite:` + `var/payroll.sqlite`), `db_user`, `db_pass`, `daily_rate_factor` (261), `company_name` ('Hospital'), `timezone` ('Asia/Manila'). `config/config.local.php`, if present, overrides it and is git-ignored.

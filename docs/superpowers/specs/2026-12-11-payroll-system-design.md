@@ -38,6 +38,8 @@ a payroll register.
 - Printable payslips; payroll register CSV.
 - Staff-only access (login). **[assumed]**
 
+- All amounts are in Philippine pesos (₱) [owner].
+
 ## Non-goals (v1)
 
 Employee self-service, shift scheduling/rostering, biometric import, doctors'
