@@ -3,4 +3,6 @@
 <p>Welcome, <?= e($user['username']) ?>.</p>
 <!-- Navigation links to modules are added by later tasks -->
 <ul>
+<li><a href="/employees">Employees</a></li>
+<li><a href="/allowance-types">Allowance types</a></li>
 </ul>

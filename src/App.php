@@ -5,6 +5,8 @@ namespace Payroll;
 
 use PDO;
 use Payroll\Auth\Auth;
+use Payroll\Controller\AllowanceController;
+use Payroll\Controller\EmployeeController;
 use Payroll\Db\Database;
 use Payroll\Http\Csrf;
 use Payroll\Http\NativeSession;
@@ -12,6 +14,8 @@ use Payroll\Http\Request;
 use Payroll\Http\Response;
 use Payroll\Http\Router;
 use Payroll\Http\Session;
+use Payroll\Repo\AllowanceRepo;
+use Payroll\Repo\EmployeeRepo;
 
 final class App
 {
@@ -101,5 +105,22 @@ final class App
             return Response::redirect('/login');
         });
         $r->get('/', fn () => Response::html(View::render('home', ['title' => 'Home'])));
+
+        // --- Employees & allowances ---
+        $emp = new EmployeeController(new EmployeeRepo($this->pdo), new AllowanceRepo($this->pdo));
+        $r->get('/employees', [$emp, 'index']);
+        $r->get('/employees/new', [$emp, 'create']);
+        $r->post('/employees/new', [$emp, 'store']);
+        $r->get('/employees/{id}', [$emp, 'show']);
+        $r->get('/employees/{id}/edit', [$emp, 'edit']);
+        $r->post('/employees/{id}/edit', [$emp, 'update']);
+        $r->post('/employees/{id}/allowances', [$emp, 'attachAllowance']);
+        $r->post('/employee-allowances/{id}/toggle', [$emp, 'toggleAllowance']);
+        $alw = new AllowanceController(new AllowanceRepo($this->pdo));
+        $r->get('/allowance-types', [$alw, 'index']);
+        $r->get('/allowance-types/new', [$alw, 'create']);
+        $r->post('/allowance-types/new', [$alw, 'store']);
+        $r->get('/allowance-types/{id}/edit', [$alw, 'edit']);
+        $r->post('/allowance-types/{id}/edit', [$alw, 'update']);
     }
 }
