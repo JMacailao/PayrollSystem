@@ -1,1 +1,5 @@
 /.superpowers
+/vendor
+/var/*.sqlite
+/config/config.local.php
+/.phpunit.result.cache

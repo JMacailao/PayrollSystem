@@ -1,0 +1,93 @@
+<?php
+declare(strict_types=1);
+
+namespace Payroll;
+
+use PDO;
+use Payroll\Auth\Auth;
+use Payroll\Db\Database;
+use Payroll\Http\Csrf;
+use Payroll\Http\NativeSession;
+use Payroll\Http\Request;
+use Payroll\Http\Response;
+use Payroll\Http\Router;
+use Payroll\Http\Session;
+
+final class App
+{
+    private readonly PDO $pdo;
+    private readonly Session $session;
+    private readonly Csrf $csrf;
+    private readonly Auth $auth;
+    private readonly Router $router;
+
+    public function __construct(private readonly array $config, ?PDO $pdo = null, ?Session $session = null)
+    {
+        date_default_timezone_set($config['timezone'] ?? 'Asia/Manila');
+        $this->pdo = $pdo ?? Database::connect($config);
+        $this->session = $session ?? new NativeSession();
+        $this->csrf = new Csrf($this->session);
+        $this->auth = new Auth($this->pdo, $this->session);
+        $this->router = new Router();
+        $this->routes($this->router);
+    }
+
+    public function pdo(): PDO
+    {
+        return $this->pdo;
+    }
+
+    public function config(): array
+    {
+        return $this->config;
+    }
+
+    public function handle(Request $request): Response
+    {
+        $match = $this->router->match($request);
+        if (is_int($match)) {
+            return Response::html($match === 405 ? 'Method Not Allowed' : 'Not Found', $match);
+        }
+
+        if ($request->method === 'POST' && !$this->csrf->valid($request->body[Csrf::FIELD] ?? null)) {
+            return Response::html('Invalid or missing CSRF token.', 419);
+        }
+
+        $user = $this->auth->user();
+        if (!$match['public'] && $user === null) {
+            return Response::redirect('/login');
+        }
+
+        View::configure($this->csrf->token(), ['user' => $user, 'company' => $this->config['company_name'] ?? 'Hospital']);
+
+        return ($match['handler'])($request, $match['params']);
+    }
+
+    /**
+     * Register every route here, grouped by module. Later tasks add their
+     * routes under their own comment heading.
+     */
+    private function routes(Router $r): void
+    {
+        // --- Auth & home ---
+        $r->get('/login', fn () => Response::html(View::render('login', ['title' => 'Log in'])), true);
+        $r->post('/login', function (Request $req): Response {
+            $username = (string) ($req->body['username'] ?? '');
+            if ($this->auth->attempt($username, (string) ($req->body['password'] ?? ''))) {
+                return Response::redirect('/');
+            }
+
+            return Response::html(View::render('login', [
+                'title' => 'Log in',
+                'error' => 'Invalid username or password.',
+                'username' => $username,
+            ]));
+        }, true);
+        $r->get('/logout', function (): Response {
+            $this->auth->logout();
+
+            return Response::redirect('/login');
+        });
+        $r->get('/', fn () => Response::html(View::render('home', ['title' => 'Home'])));
+    }
+}
