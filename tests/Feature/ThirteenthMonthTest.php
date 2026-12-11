@@ -135,6 +135,42 @@ final class ThirteenthMonthTest extends AppTestCase
         $this->assertNull($this->line($runId, $noEntries));
     }
 
+    public function test_employee_deactivated_mid_year_is_not_projected_for_cutoffs_without_them(): void
+    {
+        $left = $this->employee('E-001', 'Cruz', '30000');
+        for ($m = 1; $m <= 6; $m++) {
+            foreach (['01', '16'] as $d) {
+                $this->svc->finalizePeriod($this->period(sprintf('2026-%02d-%s', $m, $d)), $this->userId);
+            }
+        }
+        $this->pdo->prepare('UPDATE employees SET active = 0 WHERE id = ?')->execute([$left]);
+        for ($m = 7; $m <= 12; $m++) {
+            foreach ($m === 12 ? ['01'] : ['01', '16'] as $d) {
+                $this->svc->finalizePeriod($this->period(sprintf('2026-%02d-%s', $m, $d)), $this->userId);
+            }
+        }
+
+        $l = $this->line($this->svc->createThirteenthRun(2026), $left);
+        $this->assertSame('180000.00', $l['basic_earned']);
+        $this->assertSame('0.00', $l['projected']);
+        $this->assertSame('15000.00', $l['amount']);
+    }
+
+    public function test_dec_16_cannot_be_finalized_without_a_finalized_run(): void
+    {
+        $this->employee('E-001', 'Cruz');
+        $dec16 = $this->period('2026-12-16');
+        try {
+            $this->svc->finalizePeriod($dec16, $this->userId);
+            $this->fail('Dec 16 finalized with no 13th-month run');
+        } catch (ThirteenthMonthPending $e) {
+            $this->assertStringContainsString('Finalize the 2026 13th-month run before finalizing the December 16–31 payroll', $e->getMessage());
+        }
+        $this->assertSame('draft', (new PayPeriodRepo($this->pdo))->find($dec16)['status']);
+        // Other cutoffs are unaffected.
+        $this->svc->finalizePeriod($this->period('2026-12-01'), $this->userId);
+    }
+
     public function test_dec_16_entry_includes_finalized_taxable_excess(): void
     {
         $rich = $this->employee('E-001', 'Santos', '120000');
@@ -252,12 +288,27 @@ final class ThirteenthMonthTest extends AppTestCase
         $r = $this->get("/thirteenth/$runId/csv");
         $this->assertSame(200, $r->status);
         $this->assertStringContainsString('text/csv', $r->headers['Content-Type']);
-        $lines = array_values(array_filter(explode("\n", trim($r->body))));
+        $this->assertStringEndsWith("\r\n", $r->body);
+        $lines = explode("\r\n", substr($r->body, 0, -2));
         $this->assertSame('employee_no,name,basic_earned,projected,amount,taxable_excess', $lines[0]);
         $this->assertSame('E-002,"Cruz, Ana",0.00,360000.00,30000.00,0.00', $lines[1]);
         $this->assertSame('E-001,"Santos, Ana",0.00,1440000.00,120000.00,30000.00', $lines[2]);
         $this->assertSame('TOTAL,,0.00,1800000.00,150000.00,30000.00', $lines[3]);
         $this->assertStringNotContainsString('₱', $r->body);
+    }
+
+    public function test_csv_neutralises_formula_injection(): void
+    {
+        $this->login();
+        (new EmployeeRepo($this->pdo))->create([
+            'employee_no' => '+E-9', 'last_name' => '=SUM(1)', 'first_name' => '', 'position' => '', 'department' => '',
+            'tin' => '', 'sss_no' => '', 'philhealth_no' => '', 'pagibig_no' => '', 'monthly_salary' => '30000',
+            'minimum_wage_earner' => 0, 'date_hired' => null, 'active' => 1,
+        ]);
+        $this->period('2026-01-01');
+        $runId = $this->svc->createThirteenthRun(2026);
+        $lines = explode("\r\n", $this->get("/thirteenth/$runId/csv")->body);
+        $this->assertSame("'+E-9,'=SUM(1),0.00,360000.00,30000.00,0.00", $lines[1]);
     }
 
     public function test_printable_slips(): void
@@ -286,6 +337,17 @@ final class ThirteenthMonthTest extends AppTestCase
         $r = $this->post("/payroll/$dec16/finalize");
         $this->assertSame(422, $r->status);
         $this->assertStringContainsString('13th-month', $r->body);
+        $this->assertFalse((new PayPeriodRepo($this->pdo))->isFinalized($dec16));
+    }
+
+    public function test_finalize_dec_16_with_no_run_is_422(): void
+    {
+        $this->login();
+        $this->employee('E-001', 'Cruz');
+        $dec16 = $this->period('2026-12-16');
+        $r = $this->post("/payroll/$dec16/finalize");
+        $this->assertSame(422, $r->status);
+        $this->assertStringContainsString('Finalize the 2026 13th-month run before finalizing the December 16–31 payroll', $r->body);
         $this->assertFalse((new PayPeriodRepo($this->pdo))->isFinalized($dec16));
     }
 

@@ -1,13 +1,10 @@
-<?php declare(strict_types=1); /** @var int $year */ /** @var ?array $run */ /** @var list<array> $lines */ /** @var array<string,string> $totals */ /** @var list<string> $errors */ /** @var bool $excessMissed */
+<?php declare(strict_types=1); /** @var int $year */ /** @var ?array $run */ /** @var list<array> $lines */ /** @var array<string,string> $totals */ /** @var list<string> $errors */
 $draft = $run === null || $run['status'] === 'draft';
 $cols = ['basic_earned', 'projected', 'amount', 'tax_free', 'taxable_excess'];
 ?>
 <h1>13th-month pay <?= e((string) $year) ?></h1>
 <p><a href="/thirteenth/<?= e((string) ($year - 1)) ?>">&larr; <?= e((string) ($year - 1)) ?></a> | <a href="/thirteenth/<?= e((string) ($year + 1)) ?>"><?= e((string) ($year + 1)) ?> &rarr;</a></p>
 <?php foreach ($errors as $err): ?><p class="error"><?= e($err) ?></p><?php endforeach; ?>
-<?php if ($excessMissed): ?>
-<p class="error">Warning: the December 16–31 payroll was finalized before this run, so its taxable excess was not added to that payroll.</p>
-<?php endif; ?>
 <?php if ($run === null): ?>
 <p>No 13th-month run for <?= e((string) $year) ?> yet.</p>
 <?php else: ?>
@@ -40,5 +37,5 @@ $cols = ['basic_earned', 'projected', 'amount', 'tax_free', 'taxable_excess'];
 <tr><th>Total</th><?php foreach ($cols as $c): ?><th><?= e(peso($totals[$c])) ?></th><?php endforeach; ?></tr>
 </tfoot>
 </table>
-<p>Basic earned comes from finalized payslips (basic − absence − late); cutoffs not yet finalized are projected at monthly salary / 2. The taxable excess is added to the December 16–31 payroll once this run is finalized.</p>
+<p>Basic earned comes from finalized payslips (basic − absence − late); cutoffs not yet finalized are projected at monthly salary / 2. The taxable excess is added to the December 16–31 payroll once this run is finalized; that payroll cannot be finalized before this run is.</p>
 <?php endif; ?>

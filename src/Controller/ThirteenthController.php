@@ -9,7 +9,6 @@ use Payroll\Calc\Money;
 use Payroll\Exceptions\PeriodLocked;
 use Payroll\Http\Request;
 use Payroll\Http\Response;
-use Payroll\Repo\PayPeriodRepo;
 use Payroll\Repo\ThirteenthRepo;
 use Payroll\Service\PayrollService;
 use Payroll\View;
@@ -71,15 +70,12 @@ final class ThirteenthController
             return $this->notFound();
         }
         [$lines, $totals] = $this->linesAndTotals((int) $run['id']);
-        $out = fopen('php://temp', 'r+');
-        fputcsv($out, ['employee_no', 'name', 'basic_earned', 'projected', 'amount', 'taxable_excess'], ',', '"', '');
+        $body = csv_line(['employee_no', 'name', 'basic_earned', 'projected', 'amount', 'taxable_excess']);
         foreach ($lines as $l) {
-            fputcsv($out, [(string) $l['employee_no'], $l['name'], $l['basic_earned'], $l['projected'], $l['amount'], $l['taxable_excess']], ',', '"', '');
+            $body .= csv_line([csv_cell((string) $l['employee_no']), csv_cell($l['name']),
+                $l['basic_earned'], $l['projected'], $l['amount'], $l['taxable_excess']]);
         }
-        fputcsv($out, ['TOTAL', '', $totals['basic_earned'], $totals['projected'], $totals['amount'], $totals['taxable_excess']], ',', '"', '');
-        rewind($out);
-        $body = (string) stream_get_contents($out);
-        fclose($out);
+        $body .= csv_line(['TOTAL', '', $totals['basic_earned'], $totals['projected'], $totals['amount'], $totals['taxable_excess']]);
 
         return Response::csv('13th-month-' . $run['year'] . '.csv', $body);
     }
@@ -127,14 +123,10 @@ final class ThirteenthController
     {
         $run = $this->runs->findByYear($year);
         [$lines, $totals] = $run === null ? [[], []] : $this->linesAndTotals((int) $run['id']);
-        $dec16 = (new PayPeriodRepo($this->pdo))->findByStart(sprintf('%04d-12-16', $year));
-        $excessMissed = $run !== null && $dec16 !== null && $dec16['status'] === PayPeriodRepo::FINALIZED
-            && BigDecimal::of($totals['taxable_excess'] ?? '0')->isPositive()
-            && ($run['status'] !== ThirteenthRepo::FINALIZED || $run['finalized_at'] > $dec16['finalized_at']);
 
         return Response::html(View::render('thirteenth/show', [
             'title' => '13th month ' . $year, 'year' => $year, 'run' => $run, 'lines' => $lines, 'totals' => $totals,
-            'errors' => $errors, 'excessMissed' => $excessMissed,
+            'errors' => $errors,
         ]), $status);
     }
 

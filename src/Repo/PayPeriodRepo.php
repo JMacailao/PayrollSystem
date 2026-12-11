@@ -39,6 +39,15 @@ final class PayPeriodRepo
         return $this->pdo->query('SELECT * FROM pay_periods ORDER BY start_date DESC')->fetchAll();
     }
 
+    /** @return array<string,true> start dates ('Y-m-d') of finalized periods starting in $year */
+    public function finalizedStarts(int $year): array
+    {
+        $s = $this->pdo->prepare('SELECT start_date FROM pay_periods WHERE status = ? AND start_date >= ? AND start_date <= ?');
+        $s->execute([self::FINALIZED, sprintf('%04d-01-01', $year), sprintf('%04d-12-31', $year)]);
+
+        return array_fill_keys(array_map('strval', $s->fetchAll(PDO::FETCH_COLUMN)), true);
+    }
+
     public function isFinalized(int $id): bool
     {
         $p = $this->find($id);

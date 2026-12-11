@@ -206,8 +206,11 @@ final class PayrollService
 
     /**
      * Basic earned (basic − absence − late) from finalized entries' snapshots, plus
-     * monthly / 2 for each of the year's 24 cutoffs without a finalized entry that starts
-     * on/after both the hire date and the employee's first entry that year.
+     * monthly / 2 for each of the year's 24 cutoffs whose pay period is not finalized and
+     * that starts on/after both the hire date and the employee's first entry that year.
+     * A cutoff in a finalized period the employee had no entry in is never projected
+     * (e.g. after deactivation). An inactive employee is projected only for cutoffs in
+     * which they still have a (draft) entry.
      *
      * @return list<array{employee_id:int, basic_earned:string, projected:string, amount:string, taxable_excess:string}>
      */
@@ -223,20 +226,21 @@ final class PayrollService
             $cutoffs[] = sprintf('%04d-%02d-16', $year, $m);
         }
         $rates = $this->settings->rates();
+        $finalizedPeriods = $this->periods->finalizedStarts($year);
 
         $lines = [];
         foreach ($byEmployee as $employeeId => $rows) {
             $emp = $this->employees->find($employeeId) ?? throw new InvalidArgumentException("No employee $employeeId");
             $earned = BigDecimal::zero();
-            $finalizedStarts = [];
+            $entryStarts = [];
             $firstStart = null;
             foreach ($rows as $row) {
                 $start = (string) $row['start_date'];
+                $entryStarts[$start] = true;
                 $firstStart = $firstStart === null || $start < $firstStart ? $start : $firstStart;
                 if ($row['status'] !== PayPeriodRepo::FINALIZED) {
                     continue;
                 }
-                $finalizedStarts[$start] = true;
                 if ($row['result'] === null) {
                     continue;
                 }
@@ -245,9 +249,11 @@ final class PayrollService
             }
 
             $hired = trim((string) ($emp['date_hired'] ?? ''));
+            $active = (bool) $emp['active'];
             $count = 0;
             foreach ($cutoffs as $c) {
-                if (!isset($finalizedStarts[$c]) && $c >= $firstStart && ($hired === '' || $c >= $hired)) {
+                if (!isset($finalizedPeriods[$c]) && $c >= $firstStart && ($hired === '' || $c >= $hired)
+                    && ($active || isset($entryStarts[$c]))) {
                     $count++;
                 }
             }
@@ -267,7 +273,7 @@ final class PayrollService
         return $lines;
     }
 
-    /** @throws ThirteenthMonthPending finalizing a Dec 16 cutoff while that year's run is draft */
+    /** @throws ThirteenthMonthPending finalizing a Dec 16 cutoff while that year has no finalized run */
     private function assertNoPendingThirteenth(?array $period): void
     {
         $start = (string) ($period['start_date'] ?? '');
@@ -276,7 +282,7 @@ final class PayrollService
         }
         $year = (int) substr($start, 0, 4);
         $run = $this->thirteenth->findByYear($year);
-        if ($run !== null && $run['status'] !== ThirteenthRepo::FINALIZED) {
+        if ($run === null || $run['status'] !== ThirteenthRepo::FINALIZED) {
             throw ThirteenthMonthPending::forYear($year);
         }
     }
