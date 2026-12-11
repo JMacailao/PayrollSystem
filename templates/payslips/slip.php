@@ -11,6 +11,9 @@ $per = $slip['period'];
 $nz = static fn (BigDecimal $v): bool => !$v->isZero();
 ?>
 <div class="slip">
+<?php if (!empty($slip['draft'])): ?>
+<div class="draft-banner">DRAFT – NOT FINAL</div>
+<?php endif; ?>
 <h2><?= e($company) ?></h2>
 <h3>PAYSLIP</h3>
 <p>Period: <?= e((string) $per['start']) ?> to <?= e((string) $per['end']) ?><br>Pay date: <?= e((string) $per['pay_date']) ?></p>

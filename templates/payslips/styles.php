@@ -10,10 +10,12 @@ body{font-family:system-ui,sans-serif;color:#222;margin:1rem}
 .slip .net{font-size:1.4rem;font-weight:bold;border:2px solid #222;padding:.5rem;margin:1rem 0;display:flex;justify-content:space-between}
 .slip .sign{margin-top:3rem;border-top:1px solid #222;width:16rem;padding-top:.2rem}
 .note{color:#555;font-size:.85em}
+.draft-banner{border:3px solid #b00;color:#b00;font-size:1.4rem;font-weight:bold;text-align:center;padding:.4rem;margin-bottom:.8rem;letter-spacing:.1em}
 @media print {
 .no-print{display:none}
 body{margin:0}
 .slip{border:none;margin:0;max-width:none;page-break-after: always;break-after:page}
 .slip:last-of-type{page-break-after:auto;break-after:auto}
+.draft-banner{display:block;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 </style>

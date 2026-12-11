@@ -381,6 +381,11 @@ final class ThirteenthMonthTest extends AppTestCase
             $this->assertStringContainsString($s, $r->body);
         }
         $this->assertSame(2, substr_count($r->body, 'class="slip"'));
+        $this->assertSame(2, substr_count($r->body, 'DRAFT – NOT FINAL'), 'draft run slips are marked');
+        $this->assertStringContainsString('taxed in the December 16–31 payroll, not paid again', $r->body);
+
+        $this->svc->finalizeThirteenthRun($runId, $this->userId);
+        $this->assertStringNotContainsString('DRAFT', $this->get("/thirteenth/$runId/slips")->body);
     }
 
     public function test_finalize_dec_16_with_draft_run_is_422(): void

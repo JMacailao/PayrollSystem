@@ -164,7 +164,7 @@ final class OutputsTest extends AppTestCase
         $this->computed('2026-12-16', '=E-2', '@Evil');
         $r = $this->get("/payroll/$period/register.csv");
         $this->assertSame(200, $r->status);
-        $this->assertStringContainsString('payroll-register-2026-12-01.csv', $r->headers['Content-Disposition'] ?? '');
+        $this->assertStringContainsString('payroll-register-2026-12-01-DRAFT.csv', $r->headers['Content-Disposition'] ?? '');
         $lines = explode("\r\n", rtrim($r->body, "\r\n"));
         $this->assertSame('employee_no,name,basic,absence,late,premiums,allowances_taxable,leave_taxable,other_earnings,'
             . 'gross_taxable,non_taxable,sss_ee,philhealth_ee,pagibig_ee,tax,loans,other_deductions,net,sss_er,sss_ec,'
@@ -181,6 +181,31 @@ final class OutputsTest extends AppTestCase
         $this->assertSame('', $total[1]);
         $this->assertSame('13271.30', $total[17]);
         $this->assertSame($row[2], $total[2]);
+    }
+
+    public function test_draft_payslips_and_register_are_marked_draft(): void
+    {
+        $this->login();
+        [$period, , $entry] = $this->computed();
+        $emp2 = $this->employee('E-002', 'Abad');
+        (new PayrollService($this->pdo))->addEmployee($period, $emp2); // created and computed
+
+        $single = $this->get("/payslips/$entry")->body;
+        $this->assertSame(1, substr_count($single, 'DRAFT – NOT FINAL'));
+        $batch = $this->get("/payroll/$period/payslips")->body;
+        $this->assertSame(2, substr_count($batch, 'DRAFT – NOT FINAL'), 'one banner per printed slip');
+        // The banner is inside the slip, not in a no-print element, and is styled for print.
+        $this->assertMatchesRegularExpression('#<div class="slip">\s*<div class="draft-banner">DRAFT – NOT FINAL</div>#', $single);
+        $this->assertMatchesRegularExpression('/\.draft-banner\s*\{[^}]*border/', $single);
+        $this->assertMatchesRegularExpression('/@media print\s*\{.*\.draft-banner\s*\{[^}]*print-color-adjust:\s*exact/s', $single);
+        $draftCsv = $this->get("/payroll/$period/register.csv");
+        $this->assertSame('attachment; filename="payroll-register-2026-12-01-DRAFT.csv"', $draftCsv->headers['Content-Disposition']);
+
+        $this->assertSame(302, $this->post("/payroll/$period/finalize")->status);
+        $this->assertStringNotContainsString('DRAFT', $this->get("/payslips/$entry")->body);
+        $this->assertStringNotContainsString('DRAFT', $this->get("/payroll/$period/payslips")->body);
+        $this->assertSame('attachment; filename="payroll-register-2026-12-01.csv"',
+            $this->get("/payroll/$period/register.csv")->headers['Content-Disposition']);
     }
 
     public function test_register_csv_total_sums_and_guards_formulas(): void

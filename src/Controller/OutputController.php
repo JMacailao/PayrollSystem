@@ -44,6 +44,7 @@ final class OutputController
         if ($slip === null) {
             return $this->notFound();
         }
+        $slip['draft'] = !$this->periods->isFinalized((int) $entry['pay_period_id']);
 
         return Response::html(View::renderPartial('payslips/single', ['slip' => $slip]));
     }
@@ -54,11 +55,12 @@ final class OutputController
         if ($period === null) {
             return $this->notFound();
         }
+        $draft = $period['status'] !== PayPeriodRepo::FINALIZED;
         $slips = [];
         foreach ($this->entries->forPeriod((int) $period['id']) as $e) {
             $slip = self::slip($e);
             if ($slip !== null) {
-                $slips[] = $slip;
+                $slips[] = $slip + ['draft' => $draft];
             }
         }
 
@@ -88,7 +90,9 @@ final class OutputController
         }
         $body .= csv_line(['TOTAL', '', ...array_map(static fn (BigDecimal $v): string => (string) Money::round($v), array_values($totals))]);
 
-        return Response::csv('payroll-register-' . $period['start_date'] . '.csv', $body);
+        $suffix = $period['status'] === PayPeriodRepo::FINALIZED ? '' : '-DRAFT';
+
+        return Response::csv('payroll-register-' . $period['start_date'] . $suffix . '.csv', $body);
     }
 
     /**
