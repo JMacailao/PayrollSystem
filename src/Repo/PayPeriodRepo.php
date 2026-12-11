@@ -1,0 +1,89 @@
+<?php
+declare(strict_types=1);
+
+namespace Payroll\Repo;
+
+use PDO;
+use Payroll\Exceptions\PeriodLocked;
+
+final class PayPeriodRepo
+{
+    public const DRAFT = 'draft';
+    public const FINALIZED = 'finalized';
+
+    public function __construct(private readonly PDO $pdo)
+    {
+    }
+
+    public function find(int $id): ?array
+    {
+        $s = $this->pdo->prepare('SELECT * FROM pay_periods WHERE id = ?');
+        $s->execute([$id]);
+
+        return $s->fetch() ?: null;
+    }
+
+    public function findByStart(string $start): ?array
+    {
+        $s = $this->pdo->prepare('SELECT * FROM pay_periods WHERE start_date = ?');
+        $s->execute([$start]);
+
+        return $s->fetch() ?: null;
+    }
+
+    /** Newest first. */
+    public function all(): array
+    {
+        return $this->pdo->query('SELECT * FROM pay_periods ORDER BY start_date DESC')->fetchAll();
+    }
+
+    public function isFinalized(int $id): bool
+    {
+        $p = $this->find($id);
+
+        return $p !== null && $p['status'] === self::FINALIZED;
+    }
+
+    /** @param string $start,$end,$payDate 'Y-m-d' */
+    public function create(string $start, string $end, string $payDate): int
+    {
+        $this->pdo->prepare('INSERT INTO pay_periods (start_date, end_date, pay_date, status) VALUES (?, ?, ?, ?)')
+            ->execute([$start, $end, $payDate, self::DRAFT]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    /** Draft periods only; the only editable field is pay_date. */
+    public function update(int $id, array $d): void
+    {
+        $this->assertDraft($id);
+        if (array_key_exists('pay_date', $d)) {
+            $this->pdo->prepare('UPDATE pay_periods SET pay_date = ? WHERE id = ?')->execute([$d['pay_date'], $id]);
+        }
+    }
+
+    /** Draft periods only; removes the period and its entries. */
+    public function delete(int $id): void
+    {
+        $this->assertDraft($id);
+        $this->pdo->prepare('DELETE FROM payroll_entries WHERE pay_period_id = ?')->execute([$id]);
+        $this->pdo->prepare('DELETE FROM pay_periods WHERE id = ?')->execute([$id]);
+    }
+
+    /** The only status transition: draft → finalized, freezing the pay date. */
+    public function markFinalized(int $id, int $userId, string $payDate): void
+    {
+        $this->assertDraft($id);
+        $this->pdo->prepare('UPDATE pay_periods SET status = ?, pay_date = ?, finalized_at = ?, finalized_by = ?
+            WHERE id = ? AND status = ?')
+            ->execute([self::FINALIZED, $payDate, date('Y-m-d H:i:s'), $userId, $id, self::DRAFT]);
+    }
+
+    /** @throws PeriodLocked */
+    public function assertDraft(int $id): void
+    {
+        if ($this->isFinalized($id)) {
+            throw PeriodLocked::period($id);
+        }
+    }
+}

@@ -1,0 +1,275 @@
+<?php
+declare(strict_types=1);
+
+namespace Payroll\Service;
+
+use Brick\Math\BigDecimal;
+use DateTimeImmutable;
+use InvalidArgumentException;
+use PDO;
+use Payroll\Calc\PayDates;
+use Payroll\Calc\PayInputs;
+use Payroll\Calc\PayslipCalculator;
+use Payroll\Calc\PayslipResult;
+use Payroll\Calc\RateSettings;
+use Payroll\Exceptions\NegativeNetPay;
+use Payroll\Exceptions\PeriodLocked;
+use Payroll\Repo\AllowanceRepo;
+use Payroll\Repo\EmployeeRepo;
+use Payroll\Repo\HolidayRepo;
+use Payroll\Repo\LoanRepo;
+use Payroll\Repo\PayPeriodRepo;
+use Payroll\Repo\PayrollEntryRepo;
+use Payroll\Repo\SettingsRepo;
+use Throwable;
+
+/** Wires the pure payslip calculator to stored pay periods and entries. */
+final class PayrollService
+{
+    private PayPeriodRepo $periods;
+    private PayrollEntryRepo $entries;
+    private EmployeeRepo $employees;
+    private AllowanceRepo $allowances;
+    private LoanRepo $loans;
+    private HolidayRepo $holidays;
+    private SettingsRepo $settings;
+    /** @var (callable(int,int):?string)|null */
+    private $extraTaxableFor;
+
+    /**
+     * @param (callable(int $periodId, int $employeeId): ?string)|null $extraTaxableFor
+     *        extra taxable earnings added to an entry (the 13th-month taxable excess hook)
+     */
+    public function __construct(private readonly PDO $pdo, ?callable $extraTaxableFor = null)
+    {
+        $this->periods = new PayPeriodRepo($pdo);
+        $this->entries = new PayrollEntryRepo($pdo);
+        $this->employees = new EmployeeRepo($pdo);
+        $this->allowances = new AllowanceRepo($pdo);
+        $this->loans = new LoanRepo($pdo);
+        $this->holidays = new HolidayRepo($pdo);
+        $this->settings = new SettingsRepo($pdo);
+        $this->extraTaxableFor = $extraTaxableFor;
+    }
+
+    /**
+     * Creates a draft period starting on the 1st or 16th, with a zero-input entry
+     * for every active employee.
+     *
+     * @throws InvalidArgumentException bad start day or a period with this start exists
+     */
+    public function createPeriod(DateTimeImmutable $start): int
+    {
+        $start = $start->setTime(0, 0);
+        $end = PayDates::periodEnd($start);
+        $payDate = $this->payDate($start, $end);
+        if ($this->periods->findByStart($start->format('Y-m-d')) !== null) {
+            throw new InvalidArgumentException('A pay period starting ' . $start->format('Y-m-d') . ' already exists');
+        }
+
+        return $this->transaction(function () use ($start, $end, $payDate): int {
+            $id = $this->periods->create($start->format('Y-m-d'), $end->format('Y-m-d'), $payDate);
+            foreach ($this->employees->active() as $e) {
+                $this->entries->create($id, (int) $e['id']);
+            }
+
+            return $id;
+        });
+    }
+
+    /** @throws PeriodLocked */
+    public function computeEntry(int $entryId): PayslipResult
+    {
+        $entry = $this->entries->find($entryId) ?? throw new InvalidArgumentException("No payroll entry $entryId");
+        $period = $this->draftPeriod((int) $entry['pay_period_id']);
+
+        return $this->compute($entry, $period, $this->settings->rates());
+    }
+
+    /** Recomputes the pay date with current holidays and every entry with current rates. */
+    public function computePeriod(int $periodId): void
+    {
+        $this->transaction(function () use ($periodId): void {
+            $this->recomputeAll($periodId);
+        });
+    }
+
+    /**
+     * Recomputes and locks the period. Writes loan deductions and reduces balances.
+     *
+     * @throws NegativeNetPay nothing is changed
+     * @throws PeriodLocked
+     */
+    public function finalizePeriod(int $periodId, int $userId): void
+    {
+        $this->transaction(function () use ($periodId, $userId): void {
+            $results = $this->recomputeAll($periodId);
+
+            $negative = [];
+            foreach ($results as $r) {
+                if ($r['result']->netPay->isNegative()) {
+                    $negative[] = $r['name'];
+                }
+            }
+            if ($negative !== []) {
+                throw new NegativeNetPay($negative);
+            }
+
+            foreach ($results as $entryId => $r) {
+                foreach ($r['result']->loanLines as $loanId => $amount) {
+                    if (!$amount->isPositive()) {
+                        continue;
+                    }
+                    $this->entries->addLoanDeduction($entryId, (int) $loanId, (string) $amount);
+                    $this->loans->reduceBalance((int) $loanId, $amount);
+                }
+            }
+
+            $this->periods->markFinalized($periodId, $userId, (string) $this->periods->find($periodId)['pay_date']);
+        });
+    }
+
+    /**
+     * Refreshes the pay date and recomputes every entry (caller holds the transaction).
+     *
+     * @return array<int, array{name:string, result:PayslipResult}> keyed by entry id
+     */
+    private function recomputeAll(int $periodId): array
+    {
+        $period = $this->draftPeriod($periodId);
+        $payDate = $this->payDate(new DateTimeImmutable($period['start_date']), new DateTimeImmutable($period['end_date']));
+        $this->periods->update($periodId, ['pay_date' => $payDate]);
+        $period['pay_date'] = $payDate;
+
+        $rates = $this->settings->rates();
+        $out = [];
+        foreach ($this->entries->forPeriod($periodId) as $entry) {
+            $out[(int) $entry['id']] = [
+                'name' => self::employeeName($entry),
+                'result' => $this->compute($entry, $period, $rates),
+            ];
+        }
+
+        return $out;
+    }
+
+    private function compute(array $entry, array $period, RateSettings $rates): PayslipResult
+    {
+        $entryId = (int) $entry['id'];
+        $employeeId = (int) $entry['employee_id'];
+        $periodId = (int) $period['id'];
+        $start = new DateTimeImmutable($period['start_date']);
+        $emp = $this->employees->find($employeeId) ?? throw new InvalidArgumentException("No employee $employeeId");
+
+        $allowances = array_map(static fn (array $a): array => [
+            'name' => (string) $a['name'],
+            'amount' => (string) $a['amount_per_cutoff'],
+            'taxable' => (bool) $a['taxable'],
+            'monthlyCap' => $a['monthly_exempt_cap'] === null ? null : (string) $a['monthly_exempt_cap'],
+        ], $this->allowances->forEmployee($employeeId));
+
+        $loans = [];
+        if (!(bool) $entry['skip_loans']) {
+            foreach ($this->loans->openOn($employeeId, $start) as $l) {
+                $loans[] = [
+                    'loanId' => (int) $l['id'],
+                    'label' => LoanRepo::KINDS[$l['kind']] ?? (string) $l['kind'],
+                    'amortization' => (string) $l['amortization_per_cutoff'],
+                    'balance' => (string) $l['balance'],
+                ];
+            }
+        }
+
+        $otherTaxable = BigDecimal::of((string) $entry['other_taxable_earnings']);
+        if ($this->extraTaxableFor !== null) {
+            $extra = ($this->extraTaxableFor)($periodId, $employeeId);
+            if ($extra !== null && $extra !== '') {
+                $otherTaxable = $otherTaxable->plus(BigDecimal::of($extra));
+            }
+        }
+
+        $hours = array_map('strval', json_decode((string) $entry['hours'], true, 512, JSON_THROW_ON_ERROR) ?: []);
+
+        $result = PayslipCalculator::compute(new PayInputs(
+            monthlySalary: BigDecimal::of((string) $emp['monthly_salary']),
+            cutoff: (int) $start->format('j') === 1 ? 1 : 2,
+            rates: $rates,
+            minimumWageEarner: (bool) $emp['minimum_wage_earner'],
+            daysAbsent: (string) $entry['days_absent'],
+            minutesLate: (int) $entry['minutes_late'],
+            hours: $hours,
+            allowances: $allowances,
+            leaveDays: (string) $entry['leave_days'],
+            leaveDaysAlreadyThisYear: $this->entries->finalizedLeaveDays($employeeId, (int) $start->format('Y'), $entryId),
+            loans: $loans,
+            otherTaxableEarnings: (string) $otherTaxable,
+            otherDeductions: (string) $entry['other_deductions'],
+        ));
+
+        $loanInfo = [];
+        foreach ($loans as $l) {
+            $loanInfo[$l['loanId']] = ['label' => $l['label'], 'balance' => $l['balance']];
+        }
+        $snapshot = [
+            'payslip' => $result->toArray(),
+            'rates' => $rates->toArray(),
+            'employee' => [
+                'employee_no' => (string) $emp['employee_no'],
+                'name' => self::employeeName($emp),
+                'position' => (string) $emp['position'],
+                'department' => (string) $emp['department'],
+                'monthly_salary' => (string) $emp['monthly_salary'],
+            ],
+            'period' => [
+                'start' => (string) $period['start_date'],
+                'end' => (string) $period['end_date'],
+                'pay_date' => (string) $period['pay_date'],
+            ],
+            // Loan label and balance before this cutoff's deduction, keyed by loan id.
+            'loans' => $loanInfo,
+        ];
+        $this->entries->saveResult($entryId, json_encode($snapshot, JSON_THROW_ON_ERROR), (string) $result->netPay);
+
+        return $result;
+    }
+
+    /** @throws PeriodLocked */
+    private function draftPeriod(int $periodId): array
+    {
+        $period = $this->periods->find($periodId) ?? throw new InvalidArgumentException("No pay period $periodId");
+        if ($period['status'] === PayPeriodRepo::FINALIZED) {
+            throw PeriodLocked::period($periodId);
+        }
+
+        return $period;
+    }
+
+    private function payDate(DateTimeImmutable $start, DateTimeImmutable $end): string
+    {
+        return PayDates::payDate($start, $this->holidays->datesBetween($start, $end))->format('Y-m-d');
+    }
+
+    private static function employeeName(array $row): string
+    {
+        return trim($row['last_name'] . ', ' . $row['first_name'], ', ');
+    }
+
+    /**
+     * @template T
+     * @param callable():T $fn
+     * @return T
+     */
+    private function transaction(callable $fn): mixed
+    {
+        $this->pdo->beginTransaction();
+        try {
+            $out = $fn();
+            $this->pdo->commit();
+
+            return $out;
+        } catch (Throwable $t) {
+            $this->pdo->rollBack();
+            throw $t;
+        }
+    }
+}
