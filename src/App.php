@@ -8,6 +8,7 @@ use Payroll\Auth\Auth;
 use Payroll\Controller\AllowanceController;
 use Payroll\Controller\EmployeeController;
 use Payroll\Controller\HolidayController;
+use Payroll\Controller\OutputController;
 use Payroll\Controller\LoanController;
 use Payroll\Controller\PayrollController;
 use Payroll\Controller\RatesController;
@@ -153,6 +154,12 @@ final class App
         $r->get('/payroll/{id}', [$pay, 'show']);
         $r->post('/payroll/{id}/compute', [$pay, 'compute']);
         $r->post('/payroll/{id}/finalize', [$pay, 'finalize']);
+
+        // --- Payslips and register ---
+        $out = new OutputController($this->pdo);
+        $r->get('/payslips/{entryId}', [$out, 'single']);
+        $r->get('/payroll/{id}/payslips', [$out, 'batch']);
+        $r->get('/payroll/{id}/register.csv', [$out, 'register']);
 
         // --- 13th month ---
         $thirteenth = new ThirteenthController($this->pdo, fn (): int => (int) $this->auth->user()['id']);

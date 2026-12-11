@@ -13,8 +13,10 @@ $cols = ['grossTaxable', 'nonTaxable', 'contributions', 'withholdingTax', 'loans
 <?= csrf_field() ?><button type="submit">Finalize</button>
 </form>
 <?php endif; ?>
+<p><a href="/payroll/<?= e((string) $period['id']) ?>/payslips">Print all payslips</a> |
+<a href="/payroll/<?= e((string) $period['id']) ?>/register.csv">Download register (CSV)</a></p>
 <table>
-<thead><tr><th>Employee</th><th>Gross taxable</th><th>Non-taxable</th><th>Contributions (EE)</th><th>Tax</th><th>Loans</th><th>Other deductions</th><th>Net</th><?php if ($draft): ?><th></th><?php endif; ?></tr></thead>
+<thead><tr><th>Employee</th><th>Gross taxable</th><th>Non-taxable</th><th>Contributions (EE)</th><th>Tax</th><th>Loans</th><th>Other deductions</th><th>Net</th><th></th></tr></thead>
 <tbody>
 <?php foreach ($rows as $r): ?>
 <tr>
@@ -24,14 +26,14 @@ $cols = ['grossTaxable', 'nonTaxable', 'contributions', 'withholdingTax', 'loans
 <?php else: foreach ($cols as $c): ?>
 <td><?= e(peso($r['cols'][$c])) ?></td>
 <?php endforeach; endif; ?>
-<?php if ($draft): ?><td><a href="/payroll/entries/<?= e((string) $r['id']) ?>">Edit</a></td><?php endif; ?>
+<td><?php if ($r['cols'] !== null): ?><a href="/payslips/<?= e((string) $r['id']) ?>">Print payslip</a><?php endif; ?><?php if ($draft): ?> <a href="/payroll/entries/<?= e((string) $r['id']) ?>">Edit</a><?php endif; ?></td>
 </tr>
 <?php endforeach; ?>
 </tbody>
 <tfoot>
 <tr><th>Total</th>
 <?php foreach ($cols as $c): ?><th><?= e(peso($totals[$c])) ?></th><?php endforeach; ?>
-<?php if ($draft): ?><th></th><?php endif; ?></tr>
+<th></th></tr>
 </tfoot>
 </table>
 <p><a href="/payroll">Back to pay periods</a></p>
