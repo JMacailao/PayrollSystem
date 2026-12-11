@@ -139,6 +139,9 @@ final class App
         $r->post('/holidays/{id}/delete', [$hol, 'delete']);
         $loan = new LoanController(new LoanRepo($this->pdo), new EmployeeRepo($this->pdo), $emp);
         $r->post('/employees/{id}/loans', [$loan, 'store']);
+        $r->get('/loans/{id}/edit', [$loan, 'edit']);
+        $r->post('/loans/{id}/edit', [$loan, 'update']);
+        $r->post('/loans/{id}/close', [$loan, 'close']);
 
         // --- Rates ---
         $rates = new RatesController(new SettingsRepo($this->pdo), fn (): int => (int) $this->auth->user()['id']);

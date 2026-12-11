@@ -166,4 +166,106 @@ final class LoanTest extends AppTestCase
         $repo->reduceBalance($id, BigDecimal::of('700'));
         $this->assertNotNull($repo->find($id)['closed_at']);
     }
+
+    private function loanRow(int $id): array
+    {
+        return (new LoanRepo($this->pdo))->find($id);
+    }
+
+    public function test_edit_loan_without_deductions_resets_balance_to_principal(): void
+    {
+        $this->login();
+        $emp = $this->makeEmployee();
+        $this->post("/employees/$emp/loans", $this->loan());
+        $id = (int) $this->pdo->query('SELECT id FROM loans')->fetchColumn();
+
+        $this->assertStringContainsString("href=\"/loans/$id/edit\"", $this->get("/employees/$emp")->body);
+        $form = $this->get("/loans/$id/edit");
+        $this->assertSame(200, $form->status);
+        $this->assertMatchesRegularExpression('/name="principal"[^>]*value="7000(\.00)?"/', $form->body);
+        $this->assertStringContainsString('name="_csrf"', $form->body);
+
+        $r = $this->post("/loans/$id/edit", ['kind' => 'SSS_SALARY', 'principal' => '9000', 'amortization_per_cutoff' => '900',
+            'start_date' => '2026-06-01']);
+        $this->assertSame(302, $r->status);
+        $this->assertSame("/employees/$emp", $r->headers['Location']);
+        $row = $this->loanRow($id);
+        $this->assertSame('SSS_SALARY', $row['kind']);
+        $this->assertTrue(BigDecimal::of((string) $row['principal'])->isEqualTo('9000'));
+        $this->assertTrue(BigDecimal::of((string) $row['balance'])->isEqualTo('9000'));
+        $this->assertTrue(BigDecimal::of((string) $row['amortization_per_cutoff'])->isEqualTo('900'));
+        $this->assertSame('2026-06-01', $row['start_date']);
+
+        // Saving the same values again is fine (not mistaken for a locked loan).
+        $this->assertSame(302, $this->post("/loans/$id/edit", ['kind' => 'SSS_SALARY', 'principal' => '9000',
+            'amortization_per_cutoff' => '900', 'start_date' => '2026-06-01'])->status);
+    }
+
+    public function test_edit_loan_validation_as_on_create(): void
+    {
+        $this->login();
+        $emp = $this->makeEmployee();
+        $this->post("/employees/$emp/loans", $this->loan());
+        $id = (int) $this->pdo->query('SELECT id FROM loans')->fetchColumn();
+        foreach ([
+            ['kind' => 'BOGUS'], ['principal' => '0'], ['principal' => 'abc'], ['amortization_per_cutoff' => '0'],
+            ['amortization_per_cutoff' => '7000.01'], ['start_date' => '2026-13-01'],
+        ] as $bad) {
+            $r = $this->post("/loans/$id/edit", $this->loan($bad));
+            $this->assertSame(422, $r->status, json_encode($bad));
+        }
+        $this->assertStringContainsString('&lt;x&gt;', $this->post("/loans/$id/edit", $this->loan(['principal' => '<x>']))->body);
+        $this->assertTrue(BigDecimal::of((string) $this->loanRow($id)['principal'])->isEqualTo('7000'));
+        $this->assertSame(404, $this->get('/loans/999/edit')->status);
+        $this->assertSame(404, $this->post('/loans/999/edit', $this->loan())->status);
+        $this->assertSame(404, $this->post('/loans/999/close')->status);
+    }
+
+    public function test_loan_with_deductions_cannot_be_edited(): void
+    {
+        $this->login();
+        $emp = $this->makeEmployee();
+        $this->post("/employees/$emp/loans", $this->loan(['start_date' => '2026-01-01']));
+        $id = (int) $this->pdo->query('SELECT id FROM loans')->fetchColumn();
+        $pid = (new \Payroll\Service\PayrollService($this->pdo))->createPeriod(new DateTimeImmutable('2026-03-01'));
+        $this->assertSame(302, $this->post("/payroll/$pid/finalize")->status);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM loan_deductions')->fetchColumn());
+
+        $this->assertStringNotContainsString("/loans/$id/edit", $this->get("/employees/$emp")->body);
+        $this->assertSame(409, $this->get("/loans/$id/edit")->status);
+        $r = $this->post("/loans/$id/edit", $this->loan(['principal' => '100', 'amortization_per_cutoff' => '10']));
+        $this->assertSame(409, $r->status);
+        $this->assertStringContainsString('already has payroll deductions', $r->body);
+        $row = $this->loanRow($id);
+        $this->assertTrue(BigDecimal::of((string) $row['principal'])->isEqualTo('7000'));
+        $this->assertTrue(BigDecimal::of((string) $row['balance'])->isEqualTo('6300'));
+        $this->assertFalse((new LoanRepo($this->pdo))->update($id, ['kind' => 'COMPANY', 'principal' => '1.00',
+            'amortization_per_cutoff' => '1.00', 'start_date' => '2026-01-01']));
+    }
+
+    public function test_close_loan_early_any_time(): void
+    {
+        $this->login();
+        $emp = $this->makeEmployee();
+        $this->post("/employees/$emp/loans", $this->loan(['start_date' => '2026-01-01']));
+        $id = (int) $this->pdo->query('SELECT id FROM loans')->fetchColumn();
+        $pid = (new \Payroll\Service\PayrollService($this->pdo))->createPeriod(new DateTimeImmutable('2026-03-01'));
+        $this->assertSame(302, $this->post("/payroll/$pid/finalize")->status); // has deductions now
+
+        $this->assertStringContainsString("action=\"/loans/$id/close\"", $this->get("/employees/$emp")->body);
+        $r = $this->post("/loans/$id/close");
+        $this->assertSame(302, $r->status);
+        $this->assertSame("/employees/$emp", $r->headers['Location']);
+        $row = $this->loanRow($id);
+        $this->assertTrue(BigDecimal::of((string) $row['balance'])->isZero());
+        $this->assertNotNull($row['closed_at']);
+        $this->assertSame([], (new LoanRepo($this->pdo))->openOn($emp, new DateTimeImmutable('2026-12-31')));
+        $this->assertStringNotContainsString("action=\"/loans/$id/close\"", $this->get("/employees/$emp")->body);
+        // Closing twice keeps the first closed_at; a closed loan cannot be edited.
+        $closedAt = $row['closed_at'];
+        $this->assertSame(302, $this->post("/loans/$id/close")->status);
+        $this->assertSame($closedAt, $this->loanRow($id)['closed_at']);
+        $this->assertSame(409, $this->post("/loans/$id/edit", $this->loan())->status);
+        $this->assertSame(419, $this->post("/loans/$id/close", ['_csrf' => 'bad'])->status);
+    }
 }

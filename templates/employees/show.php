@@ -53,7 +53,7 @@
 <h2>Loans</h2>
 <?php foreach ($loanErrors as $err): ?><p class="error"><?= e($err) ?></p><?php endforeach; ?>
 <table>
-<thead><tr><th>Kind</th><th>Principal</th><th>Amortization per cutoff</th><th>Start date</th><th>Balance</th><th>Status</th></tr></thead>
+<thead><tr><th>Kind</th><th>Principal</th><th>Amortization per cutoff</th><th>Start date</th><th>Balance</th><th>Status</th><th></th></tr></thead>
 <tbody>
 <?php foreach ($loans as $l): ?>
 <tr>
@@ -63,6 +63,14 @@
 <td><?= e((string) $l['start_date']) ?></td>
 <td><?= e(peso((string) $l['balance'])) ?></td>
 <td><?= $l['closed_at'] === null ? 'Open' : 'Closed' ?></td>
+<td>
+<?php if ($l['closed_at'] === null && (int) ($l['deduction_count'] ?? 0) === 0): ?><a href="/loans/<?= e((string) $l['id']) ?>/edit">Edit</a><?php endif; ?>
+<?php if ($l['closed_at'] === null): ?>
+<form method="post" action="/loans/<?= e((string) $l['id']) ?>/close" style="display:inline" onsubmit="return confirm('Close this loan now (early payoff)? The balance becomes zero.')">
+<?= csrf_field() ?><button type="submit">Close loan</button>
+</form>
+<?php endif; ?>
+</td>
 </tr>
 <?php endforeach; ?>
 </tbody>
