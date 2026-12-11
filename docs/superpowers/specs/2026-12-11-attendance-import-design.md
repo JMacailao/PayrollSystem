@@ -1,6 +1,6 @@
 # Attendance Import (Biometric + Duty Schedule) — Design
 
-Status: approved by owner (2026-12-11), including the reviewer follow-ups below. **[owner]** = decided by the owner in conversation;
+Status: owner answers folded in (2026-12-11); awaiting final approval. **[owner]** = decided by the owner in conversation;
 **[assumed]** = Claude's call, correct it if wrong.
 
 ## Intent
