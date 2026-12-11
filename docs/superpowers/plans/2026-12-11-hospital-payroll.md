@@ -1,0 +1,222 @@
+# Hospital Payroll System Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** A staff-only Django web app that runs semi-monthly payroll for a private Philippine hospital: hours in, payslips and register out.
+
+**Architecture:** All pay math lives in a pure-Python package `payroll/calc/` (no Django imports) so it is unit-tested in isolation. Django apps `employees` and `payroll` store data, call the calc package, and snapshot results into `PayrollEntry` rows that become read-only once the period is finalized.
+
+**Tech Stack:** Python 3.12, Django 5.2 LTS, SQLite, pytest + pytest-django.
+
+**Spec:** `docs/superpowers/specs/2026-12-11-payroll-system-design.md`
+
+## Global Constraints
+
+- Money is `decimal.Decimal` everywhere; never `float`. Round with `ROUND_HALF_UP` to `Decimal("0.01")` per line item via `to_money`.
+- Model money fields: `DecimalField(max_digits=12, decimal_places=2)`.
+- `payroll/calc/` must not import Django.
+- `DAILY_RATE_FACTOR = 261` lives in `config/settings.py` and is passed into calc functions, never imported inside `calc/`.
+- Every view requires login (`LoginRequiredMixin` / `login_required`).
+- A finalized `PayPeriod` and its entries cannot be modified; attempts raise `PeriodLocked`.
+
+## Review Focus
+
+1. **Negative net pay** (big loan deduction, many absences) — finalize must be refused with a message naming the employee; covered in Task 7.
+2. **Second-cutoff contribution remainder** with odd centavos (e.g. salary 25,555 → PhilHealth EE monthly 638.88: cutoff 1 = 319.44, cutoff 2 = 319.44; salary 25,557 → monthly 638.93: 319.47 + 319.46) — covered in Task 2.
+3. **Tax bracket boundaries** (exactly 10,417.00; 16,667.00) — no jump or negative tax; Task 3.
+4. **Editing after finalize** via form POST or admin — must be blocked; Tasks 7 and 8.
+5. **Inactive employees** must not be added to new periods, but must still show on old finalized payslips; Task 7.
+
+---
+
+### Task 1: Project scaffold and money helper
+
+**Files:**
+- Create: `requirements.txt` (`Django>=5.2,<5.3`, `pytest`, `pytest-django`), `pytest.ini` (`DJANGO_SETTINGS_MODULE = config.settings`), `manage.py`, `config/{__init__,settings,urls,wsgi}.py`, `payroll/__init__.py`, `payroll/calc/__init__.py`, `payroll/calc/money.py`, `.gitignore` (`*.sqlite3`, `__pycache__/`, `.venv/`)
+- Test: `tests/calc/test_money.py`
+
+**Interfaces:**
+- Produces: `to_money(value: Decimal | int | str) -> Decimal`; `CENT = Decimal("0.01")`; settings `DAILY_RATE_FACTOR = 261`, `LANGUAGE_CODE="en-ph"`, `TIME_ZONE="Asia/Manila"`.
+
+- [ ] **Step 1: Write failing tests**
+```python
+def test_rounds_half_up(): assert to_money(Decimal("862.065")) == Decimal("862.07")
+def test_accepts_int_and_str(): assert to_money(5) == Decimal("5.00") and to_money("1.005") == Decimal("1.01")
+def test_rejects_float():
+    with pytest.raises(TypeError): to_money(1.5)
+```
+- [ ] **Step 2:** `pip install -r requirements.txt && pytest tests/calc/test_money.py` → FAIL (import error)
+- [ ] **Step 3:** Run `django-admin startproject config .`, add settings above, implement `to_money` (raise `TypeError` for `float`).
+- [ ] **Step 4:** `pytest` → PASS; `python manage.py check` → "System check identified no issues"
+- [ ] **Step 5:** Commit `feat: project scaffold and money helper`
+
+### Task 2: Government contributions
+
+**Files:** Create `payroll/calc/contributions.py`; Test `tests/calc/test_contributions.py`
+
+**Interfaces:**
+- Consumes: `to_money`
+- Produces:
+  - `@dataclass(frozen=True) class Contribution: employee: Decimal; employer: Decimal; ec: Decimal = Decimal("0.00")`
+  - `sss(monthly_salary: Decimal) -> Contribution`
+  - `philhealth(monthly_salary: Decimal) -> Contribution`
+  - `pagibig(monthly_salary: Decimal) -> Contribution`
+  - `period_share(monthly_amount: Decimal, cutoff: int) -> Decimal` — cutoff 1 = `to_money(monthly/2)`, cutoff 2 = `monthly − cutoff1`.
+
+- [ ] **Step 1: Write failing tests** (values from spec)
+```python
+@pytest.mark.parametrize("salary,ee,er,ec", [
+    ("4000", "250.00", "500.00", "10.00"),     # floor MSC 5,000
+    ("5250", "275.00", "550.00", "10.00"),     # MSC 5,500
+    ("24749", "1225.00", "2450.00", "30.00"),  # MSC 24,500
+    ("25000", "1250.00", "2500.00", "30.00"),
+    ("14749", "725.00", "1450.00", "10.00"),   # MSC 14,500, EC 10
+    ("50000", "1750.00", "3500.00", "30.00"),  # cap MSC 35,000
+])
+def test_sss(salary, ee, er, ec): ...
+# philhealth: 8000 -> 250/250; 30000 -> 750/750; 25555 -> 638.88/638.88; 150000 -> 2500/2500
+# pagibig: 1500 -> 15.00/30.00; 30000 -> 200/200; 8000 -> 160/160
+# period_share: (1500,1)->750, (1500,2)->750, (638.93,1)->319.47, (638.93,2)->319.46
+```
+- [ ] **Step 2:** `pytest tests/calc/test_contributions.py` → FAIL
+- [ ] **Step 3:** Implement using the spec formulas (MSC = `500 * floor((salary + 250) / 500)` clamped 5,000–35,000).
+- [ ] **Step 4:** → PASS
+- [ ] **Step 5:** Commit `feat: SSS, PhilHealth, Pag-IBIG contributions`
+
+### Task 3: Withholding tax
+
+**Files:** Create `payroll/calc/tax.py`; Test `tests/calc/test_tax.py`
+
+**Interfaces:**
+- Produces: `withholding_tax_semimonthly(taxable: Decimal, is_minimum_wage_earner: bool = False) -> Decimal`; brackets as module constant `SEMI_MONTHLY_BRACKETS: list[tuple[Decimal, Decimal, Decimal]]` = (over, base_tax, rate).
+
+- [ ] **Step 1: Failing tests**
+```python
+@pytest.mark.parametrize("taxable,tax", [
+    ("0","0.00"), ("10417","0.00"), ("13775","503.70"), ("16667","937.50"),
+    ("20000","1604.10"), ("33333","4270.70"), ("100000","21770.80"),
+    ("400000","115104.15"),
+])
+def test_table(taxable, tax): ...
+def test_mwe_exempt(): assert withholding_tax_semimonthly(Decimal("50000"), True) == Decimal("0.00")
+def test_negative_taxable_is_zero(): assert withholding_tax_semimonthly(Decimal("-5")) == Decimal("0.00")
+```
+- [ ] **Step 2:** → FAIL
+- [ ] **Step 3:** Implement: pick the highest bracket whose `over` < taxable; `tax = base + rate × (taxable − over)`; `to_money`.
+- [ ] **Step 4:** → PASS
+- [ ] **Step 5:** Commit `feat: BIR semi-monthly withholding tax`
+
+### Task 4: Rates and premium pay
+
+**Files:** Create `payroll/calc/rates.py`; Test `tests/calc/test_rates.py`
+
+**Interfaces:**
+- Produces:
+  - `class PremiumType(StrEnum)`: `REGULAR_OT, REST_DAY, REST_DAY_OT, SPECIAL_DAY, SPECIAL_DAY_OT, REGULAR_HOLIDAY, REGULAR_HOLIDAY_OT, NIGHT_DIFF`
+  - `PREMIUM_FACTORS: dict[PremiumType, Decimal]` — values from spec table (1.25, 1.30, 1.69, 0.30, 1.69, 1.00, 2.60, 0.10)
+  - `daily_rate(monthly: Decimal, factor: int) -> Decimal` (unrounded)
+  - `hourly_rate(monthly: Decimal, factor: int) -> Decimal` (unrounded)
+  - `premium_pay(monthly: Decimal, factor: int, kind: PremiumType, hours: Decimal) -> Decimal` (rounded)
+
+- [ ] **Step 1: Failing tests** (monthly 30,000, factor 261)
+```python
+# premium_pay: NIGHT_DIFF 8h -> 137.93; REGULAR_OT 2h -> 431.03;
+#              REGULAR_HOLIDAY 8h -> 1379.31; REST_DAY 8h -> 1793.10
+# to_money(daily_rate(30000, 261)) == 1379.31
+# premium_pay with hours 0 -> 0.00; negative hours -> ValueError
+```
+- [ ] **Step 2:** → FAIL
+- [ ] **Step 3:** Implement; round only in `premium_pay`.
+- [ ] **Step 4:** → PASS
+- [ ] **Step 5:** Commit `feat: daily/hourly rates and hospital premium pay`
+
+### Task 5: Payslip calculation
+
+**Files:** Create `payroll/calc/payslip.py`; Test `tests/calc/test_payslip.py`
+
+**Interfaces:**
+- Consumes: Tasks 2–4.
+- Produces:
+  - `@dataclass(frozen=True) class PayInputs: monthly_salary: Decimal; cutoff: int; is_minimum_wage_earner: bool = False; days_absent: Decimal = 0; minutes_late: int = 0; hours: Mapping[PremiumType, Decimal] = {}; other_taxable_earnings: Decimal = 0; nontaxable_allowances: Decimal = 0; other_deductions: Decimal = 0; daily_rate_factor: int = 261`
+  - `@dataclass(frozen=True) class PayslipResult:` `basic_pay, premiums: dict[PremiumType, Decimal], premiums_total, absence_deduction, late_deduction, other_taxable_earnings, gross_taxable, nontaxable_allowances, sss_ee, philhealth_ee, pagibig_ee, sss_er, sss_ec, philhealth_er, pagibig_er, taxable_income, withholding_tax, other_deductions, net_pay` (all `Decimal`)
+  - `compute_payslip(inputs: PayInputs) -> PayslipResult`
+
+- [ ] **Step 1: Failing tests**
+```python
+def test_worked_example():
+    r = compute_payslip(PayInputs(monthly_salary=D("30000"), cutoff=1))
+    assert (r.basic_pay, r.sss_ee, r.philhealth_ee, r.pagibig_ee) == (D("15000.00"), D("750.00"), D("375.00"), D("100.00"))
+    assert (r.taxable_income, r.withholding_tax, r.net_pay) == (D("13775.00"), D("503.70"), D("13271.30"))
+def test_absence_and_late():  # 1 day absent, 30 min late -> 1379.31 and 86.21
+def test_premiums_sum_into_gross():  # NIGHT_DIFF 8h + REGULAR_OT 2h -> premiums_total 568.96
+def test_nontaxable_not_taxed():  # 2000 allowance: net +2000, tax unchanged
+def test_mwe_has_contributions_but_no_tax()
+def test_net_can_be_negative():  # other_deductions 20000 -> net_pay < 0 (not clamped; Task 7 blocks finalize)
+```
+- [ ] **Step 2:** → FAIL
+- [ ] **Step 3:** Implement per spec "Pay rules"; contributions via `period_share(..., inputs.cutoff)`.
+- [ ] **Step 4:** `pytest tests/calc` → all PASS
+- [ ] **Step 5:** Commit `feat: payslip computation`
+
+### Task 6: Employee records
+
+**Files:** Create `employees/` app (`models.py`, `admin.py`, `forms.py`, `views.py`, `urls.py`, `templates/employees/{list,form}.html`), `templates/base.html`, login URLs in `config/urls.py`; Test `tests/test_employees.py`
+
+**Interfaces:**
+- Produces: `Employee(employee_no: CharField unique, last_name, first_name, position, department, tin, sss_no, philhealth_no, pagibig_no, monthly_salary: DecimalField, is_minimum_wage_earner: bool=False, is_active: bool=True)`; `Meta.ordering = ["last_name", "first_name"]`; URLs `employees:list`, `employees:create`, `employees:edit`.
+
+- [ ] **Step 1: Failing tests:** anonymous GET `employees:list` → 302 to login; staff creates employee via POST → row exists; `monthly_salary` ≤ 0 → form error; duplicate `employee_no` → form error; list hides inactive unless `?all=1`.
+- [ ] **Step 2:** → FAIL
+- [ ] **Step 3:** Implement model, `makemigrations`, ModelForm with `clean_monthly_salary`, class-based views with `LoginRequiredMixin`.
+- [ ] **Step 4:** `pytest tests/test_employees.py` → PASS
+- [ ] **Step 5:** Commit `feat: employee records`
+
+### Task 7: Pay periods, entries, compute and finalize
+
+**Files:** Modify `payroll/` into a Django app (`apps.py`, `models.py`, `services.py`, `admin.py`); Test `tests/test_payroll_services.py`
+
+**Interfaces:**
+- Consumes: `Employee`, `compute_payslip`, `PayInputs`, `PremiumType`.
+- Produces:
+  - `PayPeriod(start: DateField, end: DateField, status: "draft"|"finalized", finalized_at, finalized_by)`; unique `start`; property `cutoff -> 1 if start.day == 1 else 2`.
+  - `PayrollEntry(period FK, employee FK PROTECT, days_absent, minutes_late, other_taxable_earnings, nontaxable_allowances, other_deductions, hours: JSONField {PremiumType: "str decimal"}, result: JSONField | null, net_pay: DecimalField | null)`; unique (`period`, `employee`).
+  - `class PeriodLocked(Exception)`, `class NegativeNetPay(Exception)` (carries employee list).
+  - `create_period(start: date) -> PayPeriod` — start must be day 1 or 16; end = 15 or last day of month; adds one entry per **active** employee.
+  - `compute_entry(entry) -> PayslipResult` — snapshots `result` (all fields as strings, plus employee name/salary at time of compute) and `net_pay`.
+  - `compute_period(period) -> None`
+  - `finalize_period(period, user) -> None` — recomputes all, raises `NegativeNetPay` if any `net_pay < 0`, else sets status.
+  - `PayrollEntry.save()` / `PayPeriod.save()` raise `PeriodLocked` when period is finalized (except the finalize transition itself).
+
+- [ ] **Step 1: Failing tests:** `create_period(date(2026,12,16))` → end 2026-12-31, entries only for active employees; start on day 5 → `ValueError`; compute stores net 13271.30 for the 30,000 employee; finalize with a negative entry → `NegativeNetPay` naming that employee, status stays draft; after finalize, editing an entry → `PeriodLocked`; deactivating an employee after finalize leaves their entry and snapshot intact.
+- [ ] **Step 2:** → FAIL
+- [ ] **Step 3:** Implement models, migration, services (wrap finalize in `transaction.atomic`). Admin: entries read-only when period finalized.
+- [ ] **Step 4:** `pytest tests/test_payroll_services.py` → PASS
+- [ ] **Step 5:** Commit `feat: pay periods, compute and finalize`
+
+### Task 8: Payroll screens
+
+**Files:** Create `payroll/{forms,views,urls}.py`, `payroll/templates/payroll/{period_list,period_detail,entry_form}.html`; Test `tests/test_payroll_views.py`
+
+**Interfaces:**
+- Consumes: Task 7 services.
+- Produces URLs: `payroll:periods`, `payroll:period_create`, `payroll:period_detail <pk>`, `payroll:entry_edit <pk>`, `payroll:period_compute <pk>` (POST), `payroll:period_finalize <pk>` (POST).
+
+- [ ] **Step 1: Failing tests:** anonymous → login redirect; create period via POST; entry form saves absences, late minutes and one field per `PremiumType`, then recomputes that entry; detail page lists each employee's gross, deductions, net and totals row; finalize POST with a negative entry shows error message with the employee name; entry_edit on finalized period → 403.
+- [ ] **Step 2:** → FAIL
+- [ ] **Step 3:** Implement; entry form = ModelForm + 8 `DecimalField(min_value=0)` for hours, stored into `hours` JSON.
+- [ ] **Step 4:** → PASS
+- [ ] **Step 5:** Commit `feat: payroll screens`
+
+### Task 9: Payslip print and payroll register
+
+**Files:** Create `payroll/templates/payroll/payslip.html` (print CSS, one per page), view functions in `payroll/views.py`; Test `tests/test_outputs.py`
+
+**Interfaces:**
+- Consumes: `PayrollEntry.result` snapshot.
+- Produces URLs: `payroll:payslip <entry_pk>`, `payroll:payslips <period_pk>` (all, page-broken), `payroll:register_csv <period_pk>`.
+
+- [ ] **Step 1: Failing tests:** payslip shows hospital name (`settings.COMPANY_NAME`), employee, period, every non-zero premium line, contributions, tax, net `13,271.30`; register CSV header `employee_no,name,basic,premiums,absence,late,other_earnings,gross_taxable,nontaxable,sss_ee,philhealth_ee,pagibig_ee,tax,other_deductions,net,sss_er,sss_ec,philhealth_er,pagibig_er` and a final `TOTAL` row; payslip for an entry never computed → 404.
+- [ ] **Step 2:** → FAIL
+- [ ] **Step 3:** Implement from the snapshot only (never recompute for output).
+- [ ] **Step 4:** `pytest` (full suite) → PASS; `python manage.py check` clean
+- [ ] **Step 5:** Commit `feat: payslips and payroll register`
