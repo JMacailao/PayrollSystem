@@ -118,4 +118,49 @@ final class PayslipCalculatorTest extends TestCase
         $this->assertIsString($r->toArray()['netPay']);
         $this->assertSame('1000.00', $r->toArray()['allowanceLines']['Rice']['exempt']);
     }
+
+    public function testOddShareSplitsAcrossCutoffs(): void
+    {
+        $mk = fn (int $c) => PayslipCalculator::compute(new PayInputs(
+            BigDecimal::of('30010'), $c, RateSettings::defaults(),
+        ));
+        $this->assertSame('375.13', (string) $mk(1)->philhealthEe);
+        $this->assertSame('375.12', (string) $mk(2)->philhealthEe);
+    }
+
+    public function testRejectsBadCutoff(): void
+    {
+        foreach ([0, 3, -1] as $c) {
+            try {
+                $this->run30k([], $c);
+                $this->fail("cutoff $c accepted");
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function testRejectsNegativeInputs(): void
+    {
+        $bad = [
+            ['daysAbsent' => '-1'], ['minutesLate' => -5],
+            ['otherTaxableEarnings' => '-1'], ['otherDeductions' => '-1'],
+        ];
+        foreach ($bad as $extra) {
+            try {
+                $this->run30k($extra);
+                $this->fail('accepted ' . json_encode($extra));
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+        foreach (['0', '-100'] as $sal) {
+            try {
+                PayslipCalculator::compute(new PayInputs(BigDecimal::of($sal), 1, RateSettings::defaults()));
+                $this->fail("salary $sal accepted");
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
 }

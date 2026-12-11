@@ -15,6 +15,18 @@ final class PayslipCalculator
         $monthly = $in->monthlySalary;
         $zero = Money::round(0);
 
+        if ($in->cutoff !== 1 && $in->cutoff !== 2) {
+            throw new InvalidArgumentException('Cutoff must be 1 or 2');
+        }
+        if (!$monthly->isPositive()) {
+            throw new InvalidArgumentException('Monthly salary must be greater than zero');
+        }
+        if ($in->daysAbsent->isNegative() || $in->minutesLate < 0
+            || Money::of($in->otherTaxableEarnings)->isNegative()
+            || Money::of($in->otherDeductions)->isNegative()) {
+            throw new InvalidArgumentException('Absence, lateness, other earnings and deductions must not be negative');
+        }
+
         $basic = Money::round($monthly->dividedBy(2, 10, RoundingMode::HALF_UP));
         $absence = Money::round(Rates::daily($r, $monthly)->multipliedBy($in->daysAbsent));
         $late = Money::round(
