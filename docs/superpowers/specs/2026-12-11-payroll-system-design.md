@@ -35,7 +35,7 @@ a payroll register.
   automatically each cutoff until paid **[owner]**.
 - 13th-month pay run once a year.
 - Finalize a period → read-only. Refuse to finalize while any net pay < 0.
-- Printable payslips; payroll register CSV.
+- Printable payslips [owner]: a Print button on each payslip and a "print all" for the whole payroll, one payslip per A4 page (also fits Letter); payroll register CSV.
 - Staff-only access (login). **[assumed]**
 
 - All amounts are in Philippine pesos (₱) [owner].
