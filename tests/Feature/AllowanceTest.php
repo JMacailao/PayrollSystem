@@ -77,6 +77,33 @@ final class AllowanceTest extends AppTestCase
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM employee_allowances')->fetchColumn());
     }
 
+    public function test_same_active_type_cannot_be_attached_twice(): void
+    {
+        $this->login();
+        $emp = $this->makeEmployee();
+        $rice = (string) $this->typeId('Rice subsidy');
+        $this->assertSame(302, $this->post("/employees/$emp/allowances", ['allowance_type_id' => $rice, 'amount_per_cutoff' => '1500'])->status);
+        $res = $this->post("/employees/$emp/allowances", ['allowance_type_id' => $rice, 'amount_per_cutoff' => '1500']);
+        $this->assertSame(422, $res->status);
+        $this->assertStringContainsString('already has an active Rice subsidy allowance', $res->body);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM employee_allowances')->fetchColumn());
+
+        // Once the first is deactivated, a new one may be attached; re-activating the old one is then 422.
+        $first = (int) $this->pdo->query('SELECT id FROM employee_allowances')->fetchColumn();
+        $this->post("/employee-allowances/$first/toggle");
+        $this->assertSame(302, $this->post("/employees/$emp/allowances", ['allowance_type_id' => $rice, 'amount_per_cutoff' => '1000'])->status);
+        $res = $this->post("/employee-allowances/$first/toggle");
+        $this->assertSame(422, $res->status);
+        $this->assertSame(0, (int) $this->pdo->query("SELECT active FROM employee_allowances WHERE id = $first")->fetchColumn());
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM employee_allowances WHERE active = 1')->fetchColumn());
+
+        // Another employee may have the same type.
+        $this->post('/employees/new', ['employee_no' => 'E-002', 'last_name' => 'Reyes', 'first_name' => 'Ben',
+            'monthly_salary' => '30000', 'active' => '1']);
+        $emp2 = (int) $this->pdo->query("SELECT id FROM employees WHERE employee_no = 'E-002'")->fetchColumn();
+        $this->assertSame(302, $this->post("/employees/$emp2/allowances", ['allowance_type_id' => $rice, 'amount_per_cutoff' => '1500'])->status);
+    }
+
     public function test_create_and_edit_type(): void
     {
         $this->login();

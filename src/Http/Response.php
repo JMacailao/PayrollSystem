@@ -32,6 +32,12 @@ final readonly class Response
         ]);
     }
 
+    /** A copy with these headers added (replacing any of the same name). */
+    public function withHeaders(array $headers): self
+    {
+        return new self($this->status, $this->body, $headers + $this->headers);
+    }
+
     public function send(): void
     {
         http_response_code($this->status);

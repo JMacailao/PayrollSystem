@@ -39,14 +39,27 @@ final class NativeSession implements Session
         session_regenerate_id(true);
     }
 
+    /**
+     * session_start() options; the cookie is Secure when the request came over HTTPS.
+     *
+     * @param array<string,mixed> $server $_SERVER
+     */
+    public static function options(array $server): array
+    {
+        $https = strtolower(trim((string) ($server['HTTPS'] ?? '')));
+
+        return [
+            'cookie_httponly' => true,
+            'cookie_samesite' => 'Lax',
+            'cookie_secure' => $https !== '' && $https !== 'off',
+            'use_strict_mode' => true,
+        ];
+    }
+
     private function start(): void
     {
         if (session_status() === PHP_SESSION_NONE) {
-            session_start([
-                'cookie_httponly' => true,
-                'cookie_samesite' => 'Lax',
-                'use_strict_mode' => true,
-            ]);
+            session_start(self::options($_SERVER));
         }
     }
 }

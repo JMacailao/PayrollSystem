@@ -80,8 +80,12 @@ final class EmployeeController
         }
         $errors = [];
         $typeId = (int) ($req->body['allowance_type_id'] ?? 0);
-        if ($typeId <= 0 || $this->allowances->findType($typeId) === null) {
+        $type = $typeId <= 0 ? null : $this->allowances->findType($typeId);
+        if ($type === null) {
             $errors[] = 'Choose an allowance type.';
+        } elseif ($this->allowances->hasActiveOfType((int) $emp['id'], $typeId)) {
+            // The tax-exempt cap applies once per type per cutoff; change or deactivate the existing one.
+            $errors[] = self::duplicateMessage((string) $type['name']);
         }
         $amount = $this->decimal((string) ($req->body['amount_per_cutoff'] ?? ''));
         if ($amount === null || $amount->isNegative()) {
@@ -101,7 +105,14 @@ final class EmployeeController
         if ($row === null) {
             return $this->notFound();
         }
-        $this->allowances->setActive((int) $row['id'], (int) $row['active'] === 0);
+        $activate = (int) $row['active'] === 0;
+        if ($activate && $this->allowances->hasActiveOfType((int) $row['employee_id'], (int) $row['allowance_type_id'], (int) $row['id'])) {
+            $emp = $this->employees->find((int) $row['employee_id']);
+            $type = $this->allowances->findType((int) $row['allowance_type_id']);
+
+            return $this->showPage($emp, [self::duplicateMessage((string) ($type['name'] ?? ''))], 422);
+        }
+        $this->allowances->setActive((int) $row['id'], $activate);
 
         return Response::redirect('/employees/' . $row['employee_id']);
     }
@@ -128,6 +139,11 @@ final class EmployeeController
             'title' => $emp === null ? 'New employee' : 'Edit employee',
             'v' => $values, 'errors' => $errors, 'emp' => $emp,
         ]), $status);
+    }
+
+    private static function duplicateMessage(string $type): string
+    {
+        return "This employee already has an active $type allowance. Deactivate it first (the tax-exempt cap applies once per type).";
     }
 
     private function notFound(): Response

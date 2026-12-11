@@ -27,7 +27,6 @@ abstract class AppTestCase extends TestCase
             'db_dsn' => 'sqlite::memory:',
             'db_user' => '',
             'db_pass' => '',
-            'daily_rate_factor' => 261,
             'company_name' => 'Test Hospital',
             'timezone' => 'Asia/Manila',
         ];

@@ -37,5 +37,5 @@ $cols = ['basic_earned', 'projected', 'amount', 'tax_free', 'taxable_excess'];
 <tr><th>Total</th><?php foreach ($cols as $c): ?><th><?= e(peso($totals[$c])) ?></th><?php endforeach; ?></tr>
 </tfoot>
 </table>
-<p>Basic earned comes from finalized payslips (basic − absence − late); cutoffs not yet finalized are projected at monthly salary / 2. The taxable excess is added to the December 16–31 payroll once this run is finalized; that payroll cannot be finalized before this run is.</p>
+<p>Basic earned comes from finalized payslips (basic − absence − late); cutoffs not yet finalized are projected at monthly salary / 2. Once this run is finalized, the taxable excess is taxed in the December 16–31 payroll (taxable only: it is not paid again); that payroll cannot be finalized before this run is.</p>
 <?php endif; ?>

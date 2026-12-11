@@ -67,6 +67,16 @@ final class AllowanceRepo
         return $s->fetch() ?: null;
     }
 
+    /** True when the employee has an active allowance of this type (other than row $exceptId). */
+    public function hasActiveOfType(int $employeeId, int $typeId, int $exceptId = 0): bool
+    {
+        $s = $this->pdo->prepare('SELECT COUNT(*) FROM employee_allowances
+            WHERE employee_id = ? AND allowance_type_id = ? AND active = 1 AND id <> ?');
+        $s->execute([$employeeId, $typeId, $exceptId]);
+
+        return (int) $s->fetchColumn() > 0;
+    }
+
     public function attach(int $employeeId, int $typeId, string $amount): int
     {
         $this->pdo->prepare('INSERT INTO employee_allowances (employee_id, allowance_type_id, amount_per_cutoff, active) VALUES (?, ?, ?, 1)')

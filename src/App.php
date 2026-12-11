@@ -55,16 +55,25 @@ final class App
         return $this->config;
     }
 
+    /** Sent with every response: no framing (clickjacking) and no MIME sniffing. */
+    private const SECURITY_HEADERS = [
+        'X-Frame-Options' => 'DENY',
+        'Content-Security-Policy' => "frame-ancestors 'none'",
+        'X-Content-Type-Options' => 'nosniff',
+    ];
+
     public function handle(Request $request): Response
     {
         try {
-            return $this->dispatch($request);
+            $response = $this->dispatch($request);
         } catch (\Throwable $t) {
             error_log(sprintf('Unhandled %s: %s in %s:%d', $t::class, $t->getMessage(), $t->getFile(), $t->getLine()));
 
-            return Response::html('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Error</title></head>'
+            $response = Response::html('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Error</title></head>'
                 . '<body><h1>Something went wrong</h1><p>The request could not be completed.</p></body></html>', 500);
         }
+
+        return $response->withHeaders(self::SECURITY_HEADERS);
     }
 
     private function dispatch(Request $request): Response
