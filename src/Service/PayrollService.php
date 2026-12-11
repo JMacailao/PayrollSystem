@@ -161,6 +161,21 @@ final class PayrollService
         });
     }
 
+    /**
+     * Saves a draft entry's inputs and recomputes it in one transaction: if either step
+     * fails (e.g. the period was finalized meanwhile) nothing is changed.
+     *
+     * @throws PeriodLocked
+     */
+    public function saveEntry(int $entryId, array $inputs): PayslipResult
+    {
+        return $this->transaction(function () use ($entryId, $inputs): PayslipResult {
+            $this->entries->update($entryId, $inputs);
+
+            return $this->computeEntry($entryId);
+        });
+    }
+
     /** @throws PeriodLocked */
     public function computeEntry(int $entryId): PayslipResult
     {

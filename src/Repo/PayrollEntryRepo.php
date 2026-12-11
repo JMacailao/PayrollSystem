@@ -54,11 +54,22 @@ final class PayrollEntryRepo
      * Updates the given input fields (others unchanged). `hours` is an array
      * ("DAYTYPE:KIND" => hours) and is stored as JSON; `skip_loans` is a bool.
      *
+     * The UPDATE matches only while the entry's period is draft, so a finalize that
+     * claimed the period after any earlier read still wins. MySQL's rowCount() counts
+     * changed rows, so a 0 is double-checked: an unchanged save of a draft entry is fine.
+     *
      * @throws PeriodLocked
      */
     public function update(int $id, array $d): void
     {
-        $this->assertEntryDraft($id);
+        $entry = $this->find($id);
+        if ($entry === null) {
+            return;
+        }
+        $periodId = (int) $entry['pay_period_id'];
+        if (!$this->periodIsDraft($periodId)) {
+            throw PeriodLocked::period($periodId);
+        }
         $set = [];
         $vals = [];
         foreach (self::INPUTS as $f) {
@@ -78,8 +89,20 @@ final class PayrollEntryRepo
         if ($set === []) {
             return;
         }
-        $this->pdo->prepare('UPDATE payroll_entries SET ' . implode(', ', $set) . ' WHERE id = ?')
-            ->execute([...$vals, $id]);
+        $s = $this->pdo->prepare('UPDATE payroll_entries SET ' . implode(', ', $set)
+            . ' WHERE id = ? AND pay_period_id IN (SELECT id FROM pay_periods WHERE id = ? AND status = ?)');
+        $s->execute([...$vals, $id, $periodId, PayPeriodRepo::DRAFT]);
+        if ($s->rowCount() === 0 && !($this->find($id) !== null && $this->periodIsDraft($periodId))) {
+            throw PeriodLocked::period($periodId);
+        }
+    }
+
+    private function periodIsDraft(int $periodId): bool
+    {
+        $s = $this->pdo->prepare('SELECT COUNT(*) FROM pay_periods WHERE id = ? AND status = ?');
+        $s->execute([$periodId, PayPeriodRepo::DRAFT]);
+
+        return (int) $s->fetchColumn() === 1;
     }
 
     /**

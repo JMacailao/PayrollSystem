@@ -342,4 +342,58 @@ final class PayrollServiceTest extends AppTestCase
         }
         $this->assertNull($this->periods->find($id)['finalized_at']);
     }
+
+    public function test_entry_update_is_conditional_on_a_draft_period(): void
+    {
+        $emp = $this->employee();
+        $id = $this->svc->createPeriod(new DateTimeImmutable('2026-12-01'));
+        $entry = $this->entryId($id, $emp);
+        $this->entries->update($entry, ['days_absent' => '1']);
+
+        // A concurrent finalize claimed the period after this request's earlier SELECTs:
+        // only a conditional UPDATE can see it.
+        foreach (['finalizing', 'finalized'] as $status) {
+            $this->pdo->prepare('UPDATE pay_periods SET status = ? WHERE id = ?')->execute([$status, $id]);
+            try {
+                $this->entries->update($entry, ['days_absent' => '3', 'minutes_late' => 15]);
+                $this->fail("entry inputs rewritten while period is $status");
+            } catch (PeriodLocked) {
+            }
+            $row = $this->entries->find($entry);
+            $this->assertTrue(BigDecimal::of((string) $row['days_absent'])->isEqualTo('1'), $status);
+            $this->assertSame(0, (int) $row['minutes_late'], $status);
+        }
+
+        // Back to draft: saving identical values is not mistaken for a locked period.
+        $this->pdo->prepare('UPDATE pay_periods SET status = ? WHERE id = ?')->execute(['draft', $id]);
+        $this->entries->update($entry, ['days_absent' => '1']);
+        $this->entries->update($entry, ['days_absent' => '1']);
+        $src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Repo/PayrollEntryRepo.php');
+        $this->assertMatchesRegularExpression("/UPDATE payroll_entries SET ' \\. implode.*pay_period_id IN \\(SELECT id FROM pay_periods WHERE id = \\? AND status = \\?\\)/s", $src);
+    }
+
+    public function test_save_entry_updates_and_computes_in_one_transaction(): void
+    {
+        $emp = $this->employee();
+        $id = $this->svc->createPeriod(new DateTimeImmutable('2026-12-01'));
+        $entry = $this->entryId($id, $emp);
+
+        $r = $this->svc->saveEntry($entry, ['days_absent' => '1']);
+        $this->assertSame('1379.31', (string) $r->absenceDeduction);
+        $this->assertSame('1379.31', $this->snapshot($entry)['payslip']['absenceDeduction']);
+
+        // The compute fails (bad salary): the input update is rolled back with it.
+        $this->pdo->prepare('UPDATE employees SET monthly_salary = 0 WHERE id = ?')->execute([$emp]);
+        try {
+            $this->svc->saveEntry($entry, ['days_absent' => '4']);
+            $this->fail('compute with zero salary succeeded');
+        } catch (InvalidArgumentException) {
+        }
+        $this->assertTrue(BigDecimal::of((string) $this->entries->find($entry)['days_absent'])->isEqualTo('1'));
+        $this->assertFalse($this->pdo->inTransaction());
+
+        $this->pdo->prepare('UPDATE pay_periods SET status = ? WHERE id = ?')->execute(['finalizing', $id]);
+        $this->expectException(PeriodLocked::class);
+        $this->svc->saveEntry($entry, ['days_absent' => '2']);
+    }
 }

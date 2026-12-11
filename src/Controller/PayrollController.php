@@ -180,8 +180,7 @@ final class PayrollController
             return $this->entryPage($entry, $period, $this->valuesFromInput($req->body), $errors, 422);
         }
         try {
-            $this->entries->update((int) $entry['id'], $data);
-            $this->service()->computeEntry((int) $entry['id']);
+            $this->service()->saveEntry((int) $entry['id'], $data);
         } catch (PeriodLocked) {
             return $this->forbidden();
         }
