@@ -116,6 +116,20 @@ final class PayrollEntryRepo
         return (string) $sum;
     }
 
+    /**
+     * Every entry in periods starting in $year: employee_id, start_date, period status
+     * and the stored result snapshot, ordered by employee and start date.
+     */
+    public function forYear(int $year): array
+    {
+        $s = $this->pdo->prepare('SELECT pe.employee_id, pe.result, p.start_date, p.status FROM payroll_entries pe
+            JOIN pay_periods p ON p.id = pe.pay_period_id
+            WHERE p.start_date >= ? AND p.start_date <= ? ORDER BY pe.employee_id, p.start_date');
+        $s->execute([sprintf('%04d-01-01', $year), sprintf('%04d-12-31', $year)]);
+
+        return $s->fetchAll();
+    }
+
     private function assertEntryDraft(int $id): void
     {
         $e = $this->find($id);

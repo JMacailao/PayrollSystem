@@ -4,16 +4,20 @@ declare(strict_types=1);
 namespace Payroll\Service;
 
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use PDO;
+use Payroll\Calc\Money;
 use Payroll\Calc\PayDates;
 use Payroll\Calc\PayInputs;
 use Payroll\Calc\PayslipCalculator;
 use Payroll\Calc\PayslipResult;
 use Payroll\Calc\RateSettings;
+use Payroll\Calc\ThirteenthMonth;
 use Payroll\Exceptions\NegativeNetPay;
 use Payroll\Exceptions\PeriodLocked;
+use Payroll\Exceptions\ThirteenthMonthPending;
 use Payroll\Repo\AllowanceRepo;
 use Payroll\Repo\EmployeeRepo;
 use Payroll\Repo\HolidayRepo;
@@ -21,6 +25,7 @@ use Payroll\Repo\LoanRepo;
 use Payroll\Repo\PayPeriodRepo;
 use Payroll\Repo\PayrollEntryRepo;
 use Payroll\Repo\SettingsRepo;
+use Payroll\Repo\ThirteenthRepo;
 use Throwable;
 
 /** Wires the pure payslip calculator to stored pay periods and entries. */
@@ -33,6 +38,7 @@ final class PayrollService
     private LoanRepo $loans;
     private HolidayRepo $holidays;
     private SettingsRepo $settings;
+    private ThirteenthRepo $thirteenth;
     /** @var (callable(int,int):?string)|null */
     private $extraTaxableFor;
 
@@ -49,7 +55,27 @@ final class PayrollService
         $this->loans = new LoanRepo($pdo);
         $this->holidays = new HolidayRepo($pdo);
         $this->settings = new SettingsRepo($pdo);
+        $this->thirteenth = new ThirteenthRepo($pdo);
         $this->extraTaxableFor = $extraTaxableFor;
+    }
+
+    /**
+     * The production service: a FINALIZED 13th-month run's taxable excess is added to
+     * the December 16–31 entry's other taxable earnings.
+     */
+    public static function withThirteenthMonth(PDO $pdo): self
+    {
+        $periods = new PayPeriodRepo($pdo);
+        $runs = new ThirteenthRepo($pdo);
+
+        return new self($pdo, static function (int $periodId, int $employeeId) use ($periods, $runs): ?string {
+            $p = $periods->find($periodId);
+            if ($p === null || substr((string) $p['start_date'], 5) !== '12-16') {
+                return null;
+            }
+
+            return $runs->finalizedExcess((int) substr((string) $p['start_date'], 0, 4), $employeeId);
+        });
     }
 
     /**
@@ -105,6 +131,7 @@ final class PayrollService
         $this->transaction(function () use ($periodId, $userId): void {
             // Claim first: a second, concurrent finalize fails here before any loan write.
             $this->periods->claimForFinalize($periodId);
+            $this->assertNoPendingThirteenth($this->periods->find($periodId));
             $results = $this->recomputeAll($periodId);
 
             $negative = [];
@@ -129,6 +156,129 @@ final class PayrollService
 
             $this->periods->markFinalized($periodId, $userId, (string) $this->periods->find($periodId)['pay_date']);
         });
+    }
+
+    /**
+     * Creates (or, while draft, recomputes) the 13th-month run for $year. Release date =
+     * pay date of the December 1–15 cutoff. Lines for every employee with an entry in a
+     * period starting that year.
+     *
+     * @throws PeriodLocked the year's run is already finalized
+     */
+    public function createThirteenthRun(int $year): int
+    {
+        return $this->transaction(function () use ($year): int {
+            $release = $this->thirteenthReleaseDate($year);
+            $run = $this->thirteenth->findByYear($year);
+            if ($run === null) {
+                $id = $this->thirteenth->create($year, $release);
+            } else {
+                $id = (int) $run['id'];
+                $this->thirteenth->updateReleaseDate($id, $release);
+            }
+            $this->thirteenth->replaceLines($id, $this->thirteenthLines($year));
+
+            return $id;
+        });
+    }
+
+    /**
+     * Recomputes and locks a 13th-month run.
+     *
+     * @throws PeriodLocked already finalized
+     */
+    public function finalizeThirteenthRun(int $runId, int $userId): void
+    {
+        $this->transaction(function () use ($runId, $userId): void {
+            $run = $this->thirteenth->find($runId) ?? throw new InvalidArgumentException("No 13th-month run $runId");
+            $this->thirteenth->claimForFinalize($runId);
+            $year = (int) $run['year'];
+            $this->thirteenth->updateReleaseDate($runId, $this->thirteenthReleaseDate($year));
+            $this->thirteenth->replaceLines($runId, $this->thirteenthLines($year));
+            $this->thirteenth->markFinalized($runId, $userId);
+        });
+    }
+
+    private function thirteenthReleaseDate(int $year): string
+    {
+        return $this->payDate(new DateTimeImmutable(sprintf('%04d-12-01', $year)), new DateTimeImmutable(sprintf('%04d-12-15', $year)));
+    }
+
+    /**
+     * Basic earned (basic − absence − late) from finalized entries' snapshots, plus
+     * monthly / 2 for each of the year's 24 cutoffs without a finalized entry that starts
+     * on/after both the hire date and the employee's first entry that year.
+     *
+     * @return list<array{employee_id:int, basic_earned:string, projected:string, amount:string, taxable_excess:string}>
+     */
+    private function thirteenthLines(int $year): array
+    {
+        $byEmployee = [];
+        foreach ($this->entries->forYear($year) as $row) {
+            $byEmployee[(int) $row['employee_id']][] = $row;
+        }
+        $cutoffs = [];
+        for ($m = 1; $m <= 12; $m++) {
+            $cutoffs[] = sprintf('%04d-%02d-01', $year, $m);
+            $cutoffs[] = sprintf('%04d-%02d-16', $year, $m);
+        }
+        $rates = $this->settings->rates();
+
+        $lines = [];
+        foreach ($byEmployee as $employeeId => $rows) {
+            $emp = $this->employees->find($employeeId) ?? throw new InvalidArgumentException("No employee $employeeId");
+            $earned = BigDecimal::zero();
+            $finalizedStarts = [];
+            $firstStart = null;
+            foreach ($rows as $row) {
+                $start = (string) $row['start_date'];
+                $firstStart = $firstStart === null || $start < $firstStart ? $start : $firstStart;
+                if ($row['status'] !== PayPeriodRepo::FINALIZED) {
+                    continue;
+                }
+                $finalizedStarts[$start] = true;
+                if ($row['result'] === null) {
+                    continue;
+                }
+                $slip = PayslipResult::fromArray(json_decode((string) $row['result'], true, 512, JSON_THROW_ON_ERROR)['payslip']);
+                $earned = $earned->plus($slip->basicPay)->minus($slip->absenceDeduction)->minus($slip->lateDeduction);
+            }
+
+            $hired = trim((string) ($emp['date_hired'] ?? ''));
+            $count = 0;
+            foreach ($cutoffs as $c) {
+                if (!isset($finalizedStarts[$c]) && $c >= $firstStart && ($hired === '' || $c >= $hired)) {
+                    $count++;
+                }
+            }
+            $half = Money::round(BigDecimal::of((string) $emp['monthly_salary'])->dividedBy(2, 10, RoundingMode::HALF_UP));
+            $projected = $half->multipliedBy($count);
+            $r = ThirteenthMonth::compute($rates, $earned->plus($projected));
+
+            $lines[] = [
+                'employee_id' => $employeeId,
+                'basic_earned' => (string) Money::round($earned),
+                'projected' => (string) Money::round($projected),
+                'amount' => (string) $r['amount'],
+                'taxable_excess' => (string) $r['taxableExcess'],
+            ];
+        }
+
+        return $lines;
+    }
+
+    /** @throws ThirteenthMonthPending finalizing a Dec 16 cutoff while that year's run is draft */
+    private function assertNoPendingThirteenth(?array $period): void
+    {
+        $start = (string) ($period['start_date'] ?? '');
+        if (substr($start, 5) !== '12-16') {
+            return;
+        }
+        $year = (int) substr($start, 0, 4);
+        $run = $this->thirteenth->findByYear($year);
+        if ($run !== null && $run['status'] !== ThirteenthRepo::FINALIZED) {
+            throw ThirteenthMonthPending::forYear($year);
+        }
     }
 
     /**

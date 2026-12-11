@@ -8,4 +8,5 @@
 <li><a href="/holidays">Holidays</a></li>
 <li><a href="/rates">Rates</a></li>
 <li><a href="/payroll">Payroll</a></li>
+<li><a href="/thirteenth/<?= e(date('Y')) ?>">13th month</a></li>
 </ul>

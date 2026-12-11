@@ -11,6 +11,7 @@ use Payroll\Calc\DayType;
 use Payroll\Calc\HourKind;
 use Payroll\Exceptions\NegativeNetPay;
 use Payroll\Exceptions\PeriodLocked;
+use Payroll\Exceptions\ThirteenthMonthPending;
 use Payroll\Http\Request;
 use Payroll\Http\Response;
 use Payroll\Repo\EmployeeRepo;
@@ -35,10 +36,10 @@ final class PayrollController
         $this->employees = new EmployeeRepo($pdo);
     }
 
-    /** The single place the service is built (Task 12 passes the 13th-month hook here). */
+    /** The single place the service is built, with the 13th-month taxable-excess hook. */
     private function service(): PayrollService
     {
-        return new PayrollService($this->pdo, null);
+        return PayrollService::withThirteenthMonth($this->pdo);
     }
 
     public function index(): Response
@@ -94,6 +95,8 @@ final class PayrollController
             $this->service()->finalizePeriod((int) $period['id'], ($this->userId)());
         } catch (NegativeNetPay $e) {
             return $this->showPage($period, ['Cannot finalize: negative net pay for ' . implode('; ', $e->getEmployeeNames())], 422);
+        } catch (ThirteenthMonthPending $e) {
+            return $this->showPage($period, ['Cannot finalize: ' . $e->getMessage()], 422);
         } catch (PeriodLocked) {
             return $this->showPage($period, ['This pay period is already finalized.'], 409);
         }

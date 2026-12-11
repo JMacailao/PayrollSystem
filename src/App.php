@@ -11,6 +11,7 @@ use Payroll\Controller\HolidayController;
 use Payroll\Controller\LoanController;
 use Payroll\Controller\PayrollController;
 use Payroll\Controller\RatesController;
+use Payroll\Controller\ThirteenthController;
 use Payroll\Db\Database;
 use Payroll\Http\Csrf;
 use Payroll\Http\NativeSession;
@@ -152,5 +153,13 @@ final class App
         $r->get('/payroll/{id}', [$pay, 'show']);
         $r->post('/payroll/{id}/compute', [$pay, 'compute']);
         $r->post('/payroll/{id}/finalize', [$pay, 'finalize']);
+
+        // --- 13th month ---
+        $thirteenth = new ThirteenthController($this->pdo, fn (): int => (int) $this->auth->user()['id']);
+        $r->post('/thirteenth', [$thirteenth, 'create']);
+        $r->get('/thirteenth/{year}', [$thirteenth, 'show']);
+        $r->post('/thirteenth/{id}/finalize', [$thirteenth, 'finalize']);
+        $r->get('/thirteenth/{id}/csv', [$thirteenth, 'csv']);
+        $r->get('/thirteenth/{id}/slips', [$thirteenth, 'slips']);
     }
 }
