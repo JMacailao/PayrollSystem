@@ -81,7 +81,7 @@ final class PayrollService
 
     /**
      * Creates a draft period starting on the 1st or 16th, with a zero-input entry
-     * for every active employee.
+     * for every active employee hired on or before the period end (or with no hire date).
      *
      * @throws InvalidArgumentException bad start day or a period with this start exists
      */
@@ -97,10 +97,67 @@ final class PayrollService
         return $this->transaction(function () use ($start, $end, $payDate): int {
             $id = $this->periods->create($start->format('Y-m-d'), $end->format('Y-m-d'), $payDate);
             foreach ($this->employees->active() as $e) {
+                $hired = trim((string) ($e['date_hired'] ?? ''));
+                if ($hired !== '' && $hired > $end->format('Y-m-d')) {
+                    continue;
+                }
                 $this->entries->create($id, (int) $e['id']);
             }
 
             return $id;
+        });
+    }
+
+    /**
+     * Adds an active employee who is not yet in a draft period: a zero-input entry, computed.
+     *
+     * @throws PeriodLocked
+     * @throws InvalidArgumentException no such active employee, or already in the period
+     */
+    public function addEmployee(int $periodId, int $employeeId): int
+    {
+        return $this->transaction(function () use ($periodId, $employeeId): int {
+            $period = $this->draftPeriod($periodId);
+            $emp = $this->employees->find($employeeId);
+            if ($emp === null || !(bool) $emp['active']) {
+                throw new InvalidArgumentException("Employee $employeeId is not an active employee");
+            }
+            foreach ($this->entries->forPeriod($periodId) as $e) {
+                if ((int) $e['employee_id'] === $employeeId) {
+                    throw new InvalidArgumentException("Employee $employeeId is already in pay period $periodId");
+                }
+            }
+            $entryId = $this->entries->create($periodId, $employeeId);
+            $this->compute($this->entries->find($entryId), $period, $this->settings->rates());
+
+            return $entryId;
+        });
+    }
+
+    /**
+     * Removes an entry (and any loan deductions) from a draft period.
+     *
+     * @throws PeriodLocked
+     */
+    public function removeEntry(int $entryId): void
+    {
+        $this->transaction(function () use ($entryId): void {
+            $entry = $this->entries->find($entryId) ?? throw new InvalidArgumentException("No payroll entry $entryId");
+            $this->draftPeriod((int) $entry['pay_period_id']);
+            $this->entries->delete($entryId);
+        });
+    }
+
+    /**
+     * Deletes a draft period with its entries.
+     *
+     * @throws PeriodLocked
+     */
+    public function deletePeriod(int $periodId): void
+    {
+        $this->transaction(function () use ($periodId): void {
+            $this->draftPeriod($periodId);
+            $this->periods->delete($periodId);
         });
     }
 

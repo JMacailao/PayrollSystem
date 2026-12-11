@@ -154,6 +154,9 @@ final class App
         $r->get('/payroll/{id}', [$pay, 'show']);
         $r->post('/payroll/{id}/compute', [$pay, 'compute']);
         $r->post('/payroll/{id}/finalize', [$pay, 'finalize']);
+        $r->post('/payroll/{id}/employees', [$pay, 'addEmployee']);
+        $r->post('/payroll/{id}/delete', [$pay, 'deletePeriod']);
+        $r->post('/payroll/entries/{id}/remove', [$pay, 'removeEntry']);
 
         // --- Payslips and register ---
         $out = new OutputController($this->pdo);

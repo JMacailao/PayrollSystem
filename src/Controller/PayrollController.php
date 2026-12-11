@@ -104,6 +104,55 @@ final class PayrollController
         return Response::redirect('/payroll/' . $period['id']);
     }
 
+    public function addEmployee(Request $req, array $p): Response
+    {
+        $period = $this->periods->find((int) $p['id']);
+        if ($period === null) {
+            return $this->notFound();
+        }
+        $raw = $req->body['employee_id'] ?? '';
+        $employeeId = is_string($raw) && preg_match('/^\d+$/', $raw) ? (int) $raw : 0;
+        try {
+            $this->service()->addEmployee((int) $period['id'], $employeeId);
+        } catch (PeriodLocked) {
+            return $this->showPage($period, ['This pay period is finalized and cannot be changed.'], 409);
+        } catch (InvalidArgumentException) {
+            return $this->showPage($period, ['Choose an active employee who is not yet in this pay period.'], 422);
+        }
+
+        return Response::redirect('/payroll/' . $period['id']);
+    }
+
+    public function removeEntry(Request $req, array $p): Response
+    {
+        [$entry, $period] = $this->load((int) $p['id']);
+        if ($entry === null) {
+            return $this->notFound();
+        }
+        try {
+            $this->service()->removeEntry((int) $entry['id']);
+        } catch (PeriodLocked) {
+            return $this->showPage($period, ['This pay period is finalized and cannot be changed.'], 409);
+        }
+
+        return Response::redirect('/payroll/' . $period['id']);
+    }
+
+    public function deletePeriod(Request $req, array $p): Response
+    {
+        $period = $this->periods->find((int) $p['id']);
+        if ($period === null) {
+            return $this->notFound();
+        }
+        try {
+            $this->service()->deletePeriod((int) $period['id']);
+        } catch (PeriodLocked) {
+            return $this->showPage($period, ['This pay period is finalized and cannot be deleted.'], 409);
+        }
+
+        return Response::redirect('/payroll');
+    }
+
     public function entry(Request $req, array $p): Response
     {
         [$entry, $period] = $this->load((int) $p['id']);
@@ -258,7 +307,17 @@ final class PayrollController
     {
         $rows = [];
         $totals = array_fill_keys(self::TOTAL_FIELDS, BigDecimal::zero());
-        foreach ($this->entries->forPeriod((int) $period['id']) as $e) {
+        $entries = $this->entries->forPeriod((int) $period['id']);
+        $inPeriod = array_fill_keys(array_map(static fn (array $e): int => (int) $e['employee_id'], $entries), true);
+        $addable = [];
+        if ($period['status'] === PayPeriodRepo::DRAFT) {
+            foreach ($this->employees->active() as $emp) {
+                if (!isset($inPeriod[(int) $emp['id']])) {
+                    $addable[] = ['id' => (int) $emp['id'], 'label' => $emp['employee_no'] . ' ' . trim($emp['last_name'] . ', ' . $emp['first_name'], ', ')];
+                }
+            }
+        }
+        foreach ($entries as $e) {
             $name = trim($e['last_name'] . ', ' . $e['first_name'], ', ');
             $res = $e['result'] === null ? null : json_decode((string) $e['result'], true);
             $slip = is_array($res) ? ($res['payslip'] ?? null) : null;
@@ -281,6 +340,7 @@ final class PayrollController
         return Response::html(View::render('payroll/show', [
             'title' => 'Pay period', 'period' => $period, 'rows' => $rows,
             'totals' => array_map(static fn (BigDecimal $v): string => (string) $v, $totals), 'errors' => $errors,
+            'addable' => $addable,
         ]), $status);
     }
 

@@ -1,4 +1,4 @@
-<?php declare(strict_types=1); /** @var array $period */ /** @var array $rows */ /** @var array $totals */ /** @var list<string> $errors */
+<?php declare(strict_types=1); /** @var array $period */ /** @var array $rows */ /** @var array $totals */ /** @var list<string> $errors */ /** @var list<array{id:int,label:string}> $addable */
 $draft = $period['status'] === 'draft';
 $cols = ['grossTaxable', 'nonTaxable', 'contributions', 'withholdingTax', 'loansTotal', 'otherDeductions', 'netPay'];
 ?>
@@ -11,6 +11,9 @@ $cols = ['grossTaxable', 'nonTaxable', 'contributions', 'withholdingTax', 'loans
 </form>
 <form method="post" action="/payroll/<?= e((string) $period['id']) ?>/finalize" style="display:inline">
 <?= csrf_field() ?><button type="submit">Finalize</button>
+</form>
+<form method="post" action="/payroll/<?= e((string) $period['id']) ?>/delete" style="display:inline" onsubmit="return confirm('Delete this draft pay period and all its entries?')">
+<?= csrf_field() ?><button type="submit">Delete period</button>
 </form>
 <?php endif; ?>
 <p><a href="/payroll/<?= e((string) $period['id']) ?>/payslips">Print all payslips</a> |
@@ -26,7 +29,10 @@ $cols = ['grossTaxable', 'nonTaxable', 'contributions', 'withholdingTax', 'loans
 <?php else: foreach ($cols as $c): ?>
 <td><?= e(peso($r['cols'][$c])) ?></td>
 <?php endforeach; endif; ?>
-<td><?php if ($r['cols'] !== null): ?><a href="/payslips/<?= e((string) $r['id']) ?>">Print payslip</a><?php endif; ?><?php if ($draft): ?> <a href="/payroll/entries/<?= e((string) $r['id']) ?>">Edit</a><?php endif; ?></td>
+<td><?php if ($r['cols'] !== null): ?><a href="/payslips/<?= e((string) $r['id']) ?>">Print payslip</a><?php endif; ?><?php if ($draft): ?> <a href="/payroll/entries/<?= e((string) $r['id']) ?>">Edit</a>
+<form method="post" action="/payroll/entries/<?= e((string) $r['id']) ?>/remove" style="display:inline" onsubmit="return confirm('Remove this employee from the pay period?')">
+<?= csrf_field() ?><button type="submit">Remove</button>
+</form><?php endif; ?></td>
 </tr>
 <?php endforeach; ?>
 </tbody>
@@ -36,4 +42,16 @@ $cols = ['grossTaxable', 'nonTaxable', 'contributions', 'withholdingTax', 'loans
 <th></th></tr>
 </tfoot>
 </table>
+<?php if ($draft && $addable !== []): ?>
+<form method="post" action="/payroll/<?= e((string) $period['id']) ?>/employees">
+<?= csrf_field() ?>
+<label>Add employee
+<select name="employee_id">
+<?php foreach ($addable as $a): ?>
+<option value="<?= e((string) $a['id']) ?>"><?= e($a['label']) ?></option>
+<?php endforeach; ?>
+</select></label>
+<button type="submit">Add employee</button>
+</form>
+<?php endif; ?>
 <p><a href="/payroll">Back to pay periods</a></p>

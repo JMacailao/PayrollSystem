@@ -82,6 +82,24 @@ final class PayrollEntryRepo
             ->execute([...$vals, $id]);
     }
 
+    /**
+     * Removes a draft entry and its loan deductions. The entry row is deleted only while
+     * its period is draft; callers run this in a transaction.
+     *
+     * @throws PeriodLocked
+     */
+    public function delete(int $id): void
+    {
+        $this->assertEntryDraft($id);
+        $this->pdo->prepare('DELETE FROM loan_deductions WHERE payroll_entry_id = ?')->execute([$id]);
+        $s = $this->pdo->prepare('DELETE FROM payroll_entries WHERE id = ?
+            AND pay_period_id IN (SELECT id FROM pay_periods WHERE status = ?)');
+        $s->execute([$id, PayPeriodRepo::DRAFT]);
+        if ($s->rowCount() !== 1 && $this->find($id) !== null) {
+            throw PeriodLocked::period((int) $this->find($id)['pay_period_id']);
+        }
+    }
+
     /** @throws PeriodLocked */
     public function saveResult(int $id, string $resultJson, string $netPay): void
     {

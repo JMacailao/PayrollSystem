@@ -73,12 +73,24 @@ final class PayPeriodRepo
         }
     }
 
-    /** Draft periods only; removes the period and its entries. */
+    /**
+     * Draft periods only; removes the period, its entries and their loan deductions.
+     * The period row is deleted conditionally (status = draft), so a period claimed by a
+     * concurrent finalize throws; callers run this in a transaction so nothing is lost then.
+     *
+     * @throws PeriodLocked
+     */
     public function delete(int $id): void
     {
         $this->assertDraft($id);
+        $this->pdo->prepare('DELETE FROM loan_deductions WHERE payroll_entry_id IN
+            (SELECT id FROM payroll_entries WHERE pay_period_id = ?)')->execute([$id]);
         $this->pdo->prepare('DELETE FROM payroll_entries WHERE pay_period_id = ?')->execute([$id]);
-        $this->pdo->prepare('DELETE FROM pay_periods WHERE id = ?')->execute([$id]);
+        $s = $this->pdo->prepare('DELETE FROM pay_periods WHERE id = ? AND status = ?');
+        $s->execute([$id, self::DRAFT]);
+        if ($s->rowCount() !== 1 && $this->find($id) !== null) {
+            throw PeriodLocked::period($id);
+        }
     }
 
     /**
