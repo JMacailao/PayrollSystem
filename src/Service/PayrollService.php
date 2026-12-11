@@ -208,7 +208,8 @@ final class PayrollService
     /**
      * Basic earned (basic − absence − late) from finalized entries' snapshots, plus
      * monthly / 2 for each of the year's 24 cutoffs whose pay period is not finalized and
-     * that starts on/after both the hire date and the employee's first entry that year.
+     * that starts on/after max(Jan 1, hire date). Cutoffs before the employee's first entry
+     * in the app still count (the go-live year: work before go-live was paid outside it).
      * A cutoff in a finalized period the employee had no entry in is never projected
      * (e.g. after deactivation). An inactive employee is projected only for cutoffs in
      * which they still have a (draft) entry.
@@ -234,11 +235,9 @@ final class PayrollService
             $emp = $this->employees->find($employeeId) ?? throw new InvalidArgumentException("No employee $employeeId");
             $earned = BigDecimal::zero();
             $entryStarts = [];
-            $firstStart = null;
             foreach ($rows as $row) {
                 $start = (string) $row['start_date'];
                 $entryStarts[$start] = true;
-                $firstStart = $firstStart === null || $start < $firstStart ? $start : $firstStart;
                 if ($row['status'] !== PayPeriodRepo::FINALIZED) {
                     continue;
                 }
@@ -253,7 +252,7 @@ final class PayrollService
             $active = (bool) $emp['active'];
             $count = 0;
             foreach ($cutoffs as $c) {
-                if (!isset($finalizedPeriods[$c]) && $c >= $firstStart && ($hired === '' || $c >= $hired)
+                if (!isset($finalizedPeriods[$c]) && ($hired === '' || $c >= $hired)
                     && ($active || isset($entryStarts[$c]))) {
                     $count++;
                 }

@@ -108,7 +108,26 @@ final class ThirteenthMonthTest extends AppTestCase
         $this->assertSame('30000.00', $l['taxable_excess']);
     }
 
-    public function test_mid_year_hire_and_late_first_entry_cover_only_their_cutoffs(): void
+    public function test_go_live_year_counts_cutoffs_before_the_first_entry(): void
+    {
+        // The app goes live in December: the only period of the year is Dec 16–31.
+        $veteran = $this->employee('E-001', 'Santos', '120000', '2020-03-01');
+        $hire = $this->employee('E-002', 'Reyes', '30000', '2026-07-01');
+        $this->period('2026-12-16');
+
+        $runId = $this->svc->createThirteenthRun(2026);
+        $l = $this->line($runId, $veteran);
+        $this->assertSame('0.00', $l['basic_earned']);
+        $this->assertSame('1440000.00', $l['projected']);
+        $this->assertSame('120000.00', $l['amount']);
+
+        // A mid-year hire is still prorated from the hire date: July 1 to Dec 31 = 12 cutoffs.
+        $l = $this->line($runId, $hire);
+        $this->assertSame('180000.00', $l['projected']);
+        $this->assertSame('15000.00', $l['amount']);
+    }
+
+    public function test_mid_year_hire_and_late_first_entry_are_prorated_by_hire_date_only(): void
     {
         $veteran = $this->employee('E-001', 'Cruz', '30000');
         $hire = $this->employee('E-002', 'Reyes', '30000', '2026-07-01');
@@ -127,10 +146,12 @@ final class ThirteenthMonthTest extends AppTestCase
         $this->assertSame('165000.00', $l['projected']);
         $this->assertSame('14885.06', $l['amount']);
 
+        // Hired in 2024: every cutoff not covered by a finalized period is projected,
+        // including those before their first entry in the app (Jan 1 is still draft).
         $l = $this->line($runId, $late);
         $this->assertSame('15000.00', $l['basic_earned']);
-        $this->assertSame('165000.00', $l['projected']);
-        $this->assertSame('15000.00', $l['amount']);
+        $this->assertSame('345000.00', $l['projected']);
+        $this->assertSame('30000.00', $l['amount']);
 
         $this->assertNull($this->line($runId, $noEntries));
     }
