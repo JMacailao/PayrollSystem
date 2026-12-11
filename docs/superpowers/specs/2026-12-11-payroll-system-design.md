@@ -50,6 +50,16 @@ files, leave balance tracking (only conversion to cash is paid), multi-branch.
   centavos per line item; never PHP floats.
 - Silent changes to a finalized payroll.
 
+## Rate settings [owner]
+
+Every rate and limit in this document (daily-rate divisor, night
+differential, the holiday / rest-day / OT table, SSS, PhilHealth and Pag-IBIG
+rates and limits, the tax table, tax-free leave days, the 13th-month tax-free
+cap) is set up once on a **Rates** screen and saved in the database. The
+values below are the defaults the app starts with. Changes apply to payroll
+computed afterwards; finalized payslips keep a copy of the rates they used.
+No code change is needed when the government updates a rate.
+
 ## Pay rules
 
 All employees are monthly-rated. **[assumed]**
@@ -171,12 +181,13 @@ Hours are entered per day type, split into four kinds: `REGULAR` (first 8 h),
 
 ## Approaches considered
 
-1. **PHP: Laravel 12 + MySQL, Blade pages (chosen; owner asked for PHP).**
-   Built-in auth (Breeze), migrations, validation and testing; runs on common
-   PH hosting (XAMPP locally, cPanel/VPS in production).
-2. Plain PHP without a framework: fewer moving parts, but hand-rolled auth,
-   routing, CSRF protection and migrations — more risk for a money system.
-3. Python/Django: originally proposed; replaced at the owner's request.
+1. **Plain PHP, no framework (chosen; owner asked for native PHP).** A small
+   hand-written core (front controller, router, PDO, session login, CSRF,
+   plain-PHP templates); Composer only for autoloading, `brick/math` and
+   PHPUnit. Runs on any PHP host, XAMPP included.
+2. Laravel 12: less code to write (auth, migrations, validation built in);
+   proposed earlier, replaced at the owner's request.
+3. Python/Django: first proposal; replaced at the owner's request for PHP.
 
 ## Left to the builder
 
