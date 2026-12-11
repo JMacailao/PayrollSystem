@@ -18,7 +18,11 @@ locks the result, and prints payslips and a payroll register.
 - Employee records: employee no., name, position, department, TIN, SSS,
   PhilHealth and Pag-IBIG numbers, monthly basic salary, minimum-wage-earner
   flag, active flag.
-- Semi-monthly pay periods: 1st–15th and 16th–end of month. **[assumed]**
+- Semi-monthly pay periods: cutoff 1 = 1st–15th, cutoff 2 = 16th–end of month.
+- Pay dates (owner-confirmed): the **15th** and the **30th**. In February the
+  second pay date is the last day of the month (28th/29th). If a pay date falls
+  on a Saturday or Sunday, pay on the **Friday before**. Payroll is never
+  released on a weekend. The pay date is shown on the period and payslip.
 - Per employee per period, staff enter: days absent, minutes late, hours per
   premium type (table below), other taxable earnings, non-taxable allowances
   (rice, uniform, meal — entered as amounts), other deductions (loans, cash

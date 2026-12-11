@@ -16,6 +16,7 @@
 - Model money fields: `DecimalField(max_digits=12, decimal_places=2)`.
 - `payroll/calc/` must not import Django.
 - `DAILY_RATE_FACTOR = 261` lives in `config/settings.py` and is passed into calc functions, never imported inside `calc/`.
+- Pay dates are the 15th and 30th (Feb: last day); a Saturday/Sunday pay date moves to the Friday before. No pay date is ever a Saturday or Sunday.
 - Every view requires login (`LoginRequiredMixin` / `login_required`).
 - A finalized `PayPeriod` and its entries cannot be modified; attempts raise `PeriodLocked`.
 
@@ -130,6 +131,33 @@ def test_negative_taxable_is_zero(): assert withholding_tax_semimonthly(Decimal(
 - [ ] **Step 4:** → PASS
 - [ ] **Step 5:** Commit `feat: daily/hourly rates and hospital premium pay`
 
+### Task 4b: Pay dates
+
+**Files:** Create `payroll/calc/paydates.py`; Test `tests/calc/test_paydates.py`
+
+**Interfaces:**
+- Produces: `pay_date(period_start: date) -> date` — start day 1 → nominal 15th; start day 16 → nominal 30th, or last day of month when the month has fewer than 30 days; if nominal is Saturday subtract 1 day, Sunday subtract 2. Start day not 1 or 16 → `ValueError`.
+
+- [ ] **Step 1: Failing tests**
+```python
+@pytest.mark.parametrize("start,expected", [
+    ("2026-12-01", "2026-12-15"),  # Tue, unchanged
+    ("2026-11-01", "2026-11-13"),  # 15th is Sun -> Fri
+    ("2026-08-01", "2026-08-14"),  # 15th is Sat -> Fri
+    ("2026-11-16", "2026-11-30"),  # Mon, unchanged
+    ("2026-05-16", "2026-05-29"),  # 30th is Sat -> Fri
+    ("2027-02-16", "2027-02-26"),  # Feb 28 is Sun -> Fri
+    ("2028-02-16", "2028-02-29"),  # leap year, Tue
+])
+def test_pay_date(start, expected): ...
+def test_never_weekend():  # every period start 2026-01..2030-12: pay_date(s).weekday() < 5
+def test_bad_start(): pytest.raises(ValueError, pay_date, date(2026, 12, 5))
+```
+- [ ] **Step 2:** → FAIL
+- [ ] **Step 3:** Implement with `calendar.monthrange`.
+- [ ] **Step 4:** → PASS
+- [ ] **Step 5:** Commit `feat: pay date with weekend rollback`
+
 ### Task 5: Payslip calculation
 
 **Files:** Create `payroll/calc/payslip.py`; Test `tests/calc/test_payslip.py`
@@ -178,7 +206,7 @@ def test_net_can_be_negative():  # other_deductions 20000 -> net_pay < 0 (not cl
 **Interfaces:**
 - Consumes: `Employee`, `compute_payslip`, `PayInputs`, `PremiumType`.
 - Produces:
-  - `PayPeriod(start: DateField, end: DateField, status: "draft"|"finalized", finalized_at, finalized_by)`; unique `start`; property `cutoff -> 1 if start.day == 1 else 2`.
+  - `PayPeriod(start: DateField, end: DateField, pay_date: DateField (set by `create_period` via `pay_date()`), status: "draft"|"finalized", finalized_at, finalized_by)`; unique `start`; property `cutoff -> 1 if start.day == 1 else 2`.
   - `PayrollEntry(period FK, employee FK PROTECT, days_absent, minutes_late, other_taxable_earnings, nontaxable_allowances, other_deductions, hours: JSONField {PremiumType: "str decimal"}, result: JSONField | null, net_pay: DecimalField | null)`; unique (`period`, `employee`).
   - `class PeriodLocked(Exception)`, `class NegativeNetPay(Exception)` (carries employee list).
   - `create_period(start: date) -> PayPeriod` — start must be day 1 or 16; end = 15 or last day of month; adds one entry per **active** employee.
@@ -187,7 +215,7 @@ def test_net_can_be_negative():  # other_deductions 20000 -> net_pay < 0 (not cl
   - `finalize_period(period, user) -> None` — recomputes all, raises `NegativeNetPay` if any `net_pay < 0`, else sets status.
   - `PayrollEntry.save()` / `PayPeriod.save()` raise `PeriodLocked` when period is finalized (except the finalize transition itself).
 
-- [ ] **Step 1: Failing tests:** `create_period(date(2026,12,16))` → end 2026-12-31, entries only for active employees; start on day 5 → `ValueError`; compute stores net 13271.30 for the 30,000 employee; finalize with a negative entry → `NegativeNetPay` naming that employee, status stays draft; after finalize, editing an entry → `PeriodLocked`; deactivating an employee after finalize leaves their entry and snapshot intact.
+- [ ] **Step 1: Failing tests:** `create_period(date(2026,12,16))` → end 2026-12-31, pay_date 2026-12-30, entries only for active employees; start on day 5 → `ValueError`; compute stores net 13271.30 for the 30,000 employee; finalize with a negative entry → `NegativeNetPay` naming that employee, status stays draft; after finalize, editing an entry → `PeriodLocked`; deactivating an employee after finalize leaves their entry and snapshot intact.
 - [ ] **Step 2:** → FAIL
 - [ ] **Step 3:** Implement models, migration, services (wrap finalize in `transaction.atomic`). Admin: entries read-only when period finalized.
 - [ ] **Step 4:** `pytest tests/test_payroll_services.py` → PASS
@@ -201,7 +229,7 @@ def test_net_can_be_negative():  # other_deductions 20000 -> net_pay < 0 (not cl
 - Consumes: Task 7 services.
 - Produces URLs: `payroll:periods`, `payroll:period_create`, `payroll:period_detail <pk>`, `payroll:entry_edit <pk>`, `payroll:period_compute <pk>` (POST), `payroll:period_finalize <pk>` (POST).
 
-- [ ] **Step 1: Failing tests:** anonymous → login redirect; create period via POST; entry form saves absences, late minutes and one field per `PremiumType`, then recomputes that entry; detail page lists each employee's gross, deductions, net and totals row; finalize POST with a negative entry shows error message with the employee name; entry_edit on finalized period → 403.
+- [ ] **Step 1: Failing tests:** anonymous → login redirect; create period via POST; entry form saves absences, late minutes and one field per `PremiumType`, then recomputes that entry; period list and detail show the pay date; detail page lists each employee's gross, deductions, net and totals row; finalize POST with a negative entry shows error message with the employee name; entry_edit on finalized period → 403.
 - [ ] **Step 2:** → FAIL
 - [ ] **Step 3:** Implement; entry form = ModelForm + 8 `DecimalField(min_value=0)` for hours, stored into `hours` JSON.
 - [ ] **Step 4:** → PASS
@@ -215,7 +243,7 @@ def test_net_can_be_negative():  # other_deductions 20000 -> net_pay < 0 (not cl
 - Consumes: `PayrollEntry.result` snapshot.
 - Produces URLs: `payroll:payslip <entry_pk>`, `payroll:payslips <period_pk>` (all, page-broken), `payroll:register_csv <period_pk>`.
 
-- [ ] **Step 1: Failing tests:** payslip shows hospital name (`settings.COMPANY_NAME`), employee, period, every non-zero premium line, contributions, tax, net `13,271.30`; register CSV header `employee_no,name,basic,premiums,absence,late,other_earnings,gross_taxable,nontaxable,sss_ee,philhealth_ee,pagibig_ee,tax,other_deductions,net,sss_er,sss_ec,philhealth_er,pagibig_er` and a final `TOTAL` row; payslip for an entry never computed → 404.
+- [ ] **Step 1: Failing tests:** payslip shows hospital name (`settings.COMPANY_NAME`), employee, period, pay date, every non-zero premium line, contributions, tax, net `13,271.30`; register CSV header `employee_no,name,basic,premiums,absence,late,other_earnings,gross_taxable,nontaxable,sss_ee,philhealth_ee,pagibig_ee,tax,other_deductions,net,sss_er,sss_ec,philhealth_er,pagibig_er` and a final `TOTAL` row; payslip for an entry never computed → 404.
 - [ ] **Step 2:** → FAIL
 - [ ] **Step 3:** Implement from the snapshot only (never recompute for output).
 - [ ] **Step 4:** `pytest` (full suite) → PASS; `python manage.py check` clean
